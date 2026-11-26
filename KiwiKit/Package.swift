@@ -10,11 +10,17 @@ let package = Package(
     ],
     products: [
         .library(name: "KiwiKit", targets: ["KiwiKit"]),
+        .executable(name: "kiwikit-probe", targets: ["KiwiProbe"]),
     ],
     targets: [
         .target(
             name: "KiwiKit",
             path: "Sources/KiwiKit"
+        ),
+        .executableTarget(
+            name: "KiwiProbe",
+            dependencies: ["KiwiKit"],
+            path: "Sources/KiwiProbe"
         ),
         .testTarget(
             name: "KiwiKitTests",

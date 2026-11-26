@@ -141,3 +141,20 @@ Notes for the app target:
 
 Implemented from docs/protocol/KIWI_PROTOCOL.md (sections 1-12) and the
 public IMA ADPCM standard; not derived from kiwiclient source.
+
+## Live check: `kiwikit-probe`
+
+A command-line tool (macOS) that connects to a real receiver with
+`KiwiSession`, records audio to a WAV file, and prints the session's events
+and a summary (sample rate reported vs measured, sequence gaps, S-meter range,
+level). It exits 0 on `PASS`, 3 on `CHECK` (connected but something looks
+off), 1 on failure.
+
+    swift run kiwikit-probe 10.0.99.161:8073
+    swift run kiwikit-probe 10.0.99.161:8073 --no-compression --out pcm.wav
+    swift run kiwikit-probe newbraunfels.proxy.kiwisdr.com:8073 --freq 7074 --mode usb
+    swift run kiwikit-probe https://kiwi.x26.de --seconds 5
+    KIWI_PASSWORD=secret swift run kiwikit-probe kiwi.example.net:8073
+
+Command-line tools are not subject to App Transport Security, so plain
+`ws://` receivers work without an exception (the iOS app still needs one).
