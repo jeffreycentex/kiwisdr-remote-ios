@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>KiwiSDR Remote for iOS: iPhone Duo wireframes</title>
+<style>
+:root{--surface:#fff;--page:#f5f4f0;--neutral:#ecebe6;--border:#d3d1c7;--strong:#888780;--text:#1f1f1e;--muted:#6b6a65;--accent-bg:#e6f1fb;--accent:#185fa5;--danger-bg:#fcebeb;--danger:#a32d2d;--ok:#639922;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{--surface:#1f1f1f;--page:#141414;--neutral:#2c2c2a;--border:#444441;--strong:#888780;--text:#eee;--muted:#a3a29c;--accent-bg:#0c447c;--accent:#b5d4f4;--danger-bg:#501313;--danger:#f09595}}
+body{margin:0;padding:24px;background:var(--page);color:var(--text);font:14px -apple-system,system-ui,sans-serif}
+h1{font-size:20px;font-weight:500;margin:0 0 16px}
+.row{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start}
+.dev{background:var(--surface);border:1px solid var(--strong);border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:8px;font-size:12px}
+.freq{font-family:var(--mono);font-weight:500}
+.pill{display:inline-block;padding:2px 8px;border-radius:8px;background:var(--neutral);font-size:11px;color:var(--muted)}
+.on{background:var(--accent-bg);color:var(--accent)}
+.qt{display:grid;gap:4px}
+.qt div{background:var(--neutral);border-radius:6px;padding:5px 2px;text-align:center;font-size:11px;color:var(--muted)}
+.meter{height:6px;border-radius:3px;background:var(--neutral);overflow:hidden}
+.meter span{display:block;height:100%;width:62%;background:var(--ok)}
+.lbl{font-size:12px;color:var(--muted);text-align:center;margin-top:6px}
+.rec{color:var(--danger);font-size:11px}
+.wheel{border-radius:50%;border:1px solid var(--strong);display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.crease{border-left:1px dashed var(--strong)}
+.tabs{display:flex;justify-content:space-around;border-top:1px solid var(--border);padding-top:6px;color:var(--muted)}
+</style>
+</head>
+<body>
+<h1>KiwiSDR Remote for iOS: iPhone Duo wireframes</h1>
+<div class="row">
+<div>
+<div class="dev" style="width:160px;height:320px">
+<div style="display:flex;justify-content:space-between"><span class="pill on">Connected</span><span class="rec">● REC 04:12</span></div>
+<div class="freq" style="font-size:20px">10,000.00</div>
+<div style="color:var(--muted)">kHz · AM · 9.8 kHz</div>
+<div class="meter"><span></span></div>
+<div><span class="pill">USB</span> <span class="pill">LSB</span> <span class="pill on">AM</span> <span class="pill">FMN</span></div>
+<div class="qt" style="grid-template-columns:repeat(3,1fr)"><div>WWV</div><div>40m FT8</div><div>CHU</div><div>20m</div><div>BBC</div><div>+</div></div>
+<div style="flex:1"></div>
+<div class="tabs"><span>Listen</span><span>Rec</span><span>DSP</span><span>Set</span></div>
+</div>
+<div class="lbl">Outer screen, closed</div>
+</div>
+
+<div>
+<div class="dev" style="flex-direction:row;width:640px;height:320px;padding:0">
+<div style="flex:1;padding:14px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;justify-content:space-between"><span class="pill on">kiwi.example:8073</span><span class="pill">38 min left</span></div>
+<div class="freq" style="font-size:32px">10,000.00 <span style="font-size:13px;color:var(--muted)">kHz</span></div>
+<div class="meter"><span></span></div>
+<div style="color:var(--muted)">S7 · −79 dBm</div>
+<div><span class="pill">USB</span> <span class="pill">LSB</span> <span class="pill on">AM</span> <span class="pill">AMN</span> <span class="pill">AMW</span> <span class="pill">FMN</span></div>
+<div style="display:flex;gap:8px;align-items:center"><span style="color:var(--muted)">BW</span><input type="range" min="1" max="12" value="10" style="flex:1"></div>
+<div style="flex:1;display:flex;align-items:center;justify-content:center"><div class="wheel" style="width:90px;height:90px">Tune</div></div>
+</div>
+<div class="crease"></div>
+<div style="flex:1;padding:14px;display:flex;flex-direction:column;gap:8px">
+<div style="color:var(--muted)">Quick Tune</div>
+<div class="qt" style="grid-template-columns:repeat(5,1fr)"><div>WWV</div><div>40m FT8</div><div>CHU</div><div>20m FT8</div><div>BBC</div><div>RAE</div><div>VOLMET</div><div>80m</div><div>WWV 15</div><div>Shannon</div><div>30m</div><div>NAVTEX</div><div>17m</div><div>+</div><div>Edit</div></div>
+<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px"><span class="rec">● Recording M4A · 04:12</span><span class="pill">Stop</span></div>
+<div><span class="pill on">NB</span> <span class="pill">Auto notch</span> <span class="pill">NR</span> <span class="pill on">Bandpass</span> <span class="pill">Notch</span></div>
+<div style="display:flex;gap:6px;align-items:center;color:var(--muted)">AirPods · Vol <input type="range" value="70" style="flex:1"></div>
+</div>
+</div>
+<div class="lbl">Inner screen, flat · ArrangementView .split (dashed line = .division crease)</div>
+</div>
+
+<div>
+<div class="dev" style="width:440px;border-radius:18px 18px 4px 4px;align-items:center">
+<div class="freq" style="font-size:34px">7,074.00 <span style="font-size:13px;color:var(--muted)">kHz USB</span></div>
+<div class="meter" style="width:80%"><span></span></div>
+</div>
+<div style="width:440px;border-top:1px dashed var(--strong);margin:3px 0"></div>
+<div class="dev" style="width:440px;border-radius:4px 4px 18px 18px;flex-direction:row;align-items:center;gap:12px">
+<div class="wheel" style="width:72px;height:72px;flex-shrink:0">Tune</div>
+<div class="qt" style="grid-template-columns:repeat(4,1fr);flex:1"><div>WWV</div><div>40m FT8</div><div>CHU</div><div>20m</div><div>BBC</div><div>RAE</div><div>80m</div><div>Edit</div></div>
+<div style="width:42px;height:42px;border-radius:50%;background:var(--danger-bg);color:var(--danger);display:flex;align-items:center;justify-content:center;flex-shrink:0">●</div>
+</div>
+<div class="lbl">Half-folded (onHingeChange → .partiallyOpen): display on top, controls below, nothing on the crease</div>
+</div>
+</div>
+</body>
+</html>
