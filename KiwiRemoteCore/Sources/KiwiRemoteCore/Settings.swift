@@ -13,6 +13,13 @@ public struct ReceiverSettings: Codable, Sendable, Equatable {
     public var modeWireName: String
     public var tuningStep: TuningStep
     public var presets: [QuickTunePreset]
+    public var favorites: [FavoriteReceiver]
+    /// Name shown for the current address (from list/favorite).
+    public var receiverName: String?
+    public var dsp: DSPSettings
+    public var recordingFormat: RecordingFormat
+    /// 0...1.
+    public var volume: Double
 
     /// All defaults, empty address.
     public init() {
@@ -23,6 +30,11 @@ public struct ReceiverSettings: Codable, Sendable, Equatable {
         self.modeWireName = KiwiMode.am.wireName
         self.tuningStep = .khz1
         self.presets = QuickTuneFile.defaults
+        self.favorites = []
+        self.receiverName = nil
+        self.dsp = DSPSettings()
+        self.recordingFormat = .wav
+        self.volume = 0.8
     }
 
     /// The mode for `modeWireName`, falling back to AM for unknown names.
@@ -39,6 +51,11 @@ public struct ReceiverSettings: Codable, Sendable, Equatable {
         case modeWireName
         case tuningStep
         case presets
+        case favorites
+        case receiverName
+        case dsp
+        case recordingFormat
+        case volume
     }
 
     /// Tolerant decoding: a missing or unreadable field takes its default, so
@@ -58,8 +75,31 @@ public struct ReceiverSettings: Codable, Sendable, Equatable {
             ?? fallback.modeWireName
         self.tuningStep = (try? container.decodeIfPresent(TuningStep.self, forKey: .tuningStep))
             ?? fallback.tuningStep
-        self.presets = (try? container.decodeIfPresent([QuickTunePreset].self, forKey: .presets))
-            ?? fallback.presets
+        // Element by element: bad presets are skipped; if none of a
+        // non-empty list survive, the defaults are used.
+        if let decoded = try? container.decodeIfPresent([Lossy<QuickTunePreset>].self, forKey: .presets) {
+            let presets = decoded.compactMap(\.value)
+            self.presets = (presets.isEmpty && !decoded.isEmpty) ? fallback.presets : presets
+        } else {
+            self.presets = fallback.presets
+        }
+        if let decoded = try? container.decodeIfPresent([Lossy<FavoriteReceiver>].self, forKey: .favorites) {
+            self.favorites = decoded.compactMap(\.value)
+        } else {
+            self.favorites = fallback.favorites
+        }
+        self.receiverName = (try? container.decodeIfPresent(String.self, forKey: .receiverName))
+            ?? fallback.receiverName
+        self.dsp = (try? container.decodeIfPresent(DSPSettings.self, forKey: .dsp))
+            ?? fallback.dsp
+        self.recordingFormat = (try? container.decodeIfPresent(RecordingFormat.self, forKey: .recordingFormat))
+            ?? fallback.recordingFormat
+        if let volume = try? container.decodeIfPresent(Double.self, forKey: .volume),
+           volume >= 0, volume <= 1 {
+            self.volume = volume
+        } else {
+            self.volume = fallback.volume
+        }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -71,6 +111,21 @@ public struct ReceiverSettings: Codable, Sendable, Equatable {
         try container.encode(modeWireName, forKey: .modeWireName)
         try container.encode(tuningStep, forKey: .tuningStep)
         try container.encode(presets, forKey: .presets)
+        try container.encode(favorites, forKey: .favorites)
+        try container.encodeIfPresent(receiverName, forKey: .receiverName)
+        try container.encode(dsp, forKey: .dsp)
+        try container.encode(recordingFormat, forKey: .recordingFormat)
+        try container.encode(volume, forKey: .volume)
+    }
+}
+
+/// Decodes one array element, or nil if it is invalid, so one bad element
+/// does not fail the whole array.
+private struct Lossy<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: any Decoder) throws {
+        value = try? Value(from: decoder)
     }
 }
 

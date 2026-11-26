@@ -40,13 +40,49 @@ S-meter, frequency math, playback buffer policy) packages from this repo.
 - Frequency, mode, step, address, compression and volume are saved. Tuning,
   mode and presets work before connecting; the values are sent on connect.
 
+## What Phase 2 adds
+
+- **Find a receiver** (magnifying glass): the public list from
+  rx.linkfanel.net, cached for an hour (pull to refresh, at most every
+  5 minutes). Sort by distance from your location ("Near me", asks for
+  when-in-use location), a place name, a Maidenhead grid (`EL09rq`) or
+  `lat, lon`. Filters: free channels only, minimum SNR, covers the current
+  frequency. List and Map views. Full receivers stay listed because many
+  roll new listeners over to another Kiwi.
+- **Favorites**: from a receiver's detail, the Finder, or the star menu next
+  to the address field (including "Add current address").
+- **Quick Tune editor** (Edit in the Quick Tune header): rename, retune,
+  reorder, delete, add (max 15), add the current frequency, reset to
+  defaults, import/export the desktop `quicktune.txt`.
+- **DSP** (sliders button): Kiwi noise blanker, noise reduction and auto
+  notch (applied on connect, live while connected), and local bandpass and
+  manual notch (`AVAudioUnitEQ`, playback only).
+- **Session limits**: 45 minutes without a password and a reset every
+  120 minutes (15 s pause, then reconnect), except for receivers on your
+  LAN. A countdown appears under the status line.
+- **Transverters**: the tuning range follows the receiver's
+  `freq_offset`/`bandwidth` and is shown when it isn't 1–32,000 kHz.
+
+## What Phase 3 adds
+
+- **Recording** (Record button under the S-meter; WAV/M4A menu next to it):
+  the Kiwi's audio at its native rate, before the local filters, saved to
+  On My iPhone › KiwiSDR › Recordings. Recording continues through automatic
+  reconnects and the periodic reset (the file has a gap) and stops on
+  Disconnect, the session limit or a fatal error. Browse, play, share and
+  delete from the Recordings toolbar button.
+- **Lock Screen / Control Center**: frequency, mode and receiver; play
+  reconnects, pause disconnects, next/previous step through Quick Tune.
+- **Live Activity**: frequency, mode, status, S-meter, recording time and the
+  session-limit countdown. Starts when a connection first streams and ends on
+  Disconnect, the session limit or a fatal error.
+- After `xcodegen generate`, select your team for both the KiwiRemote and
+  KiwiRemoteWidgets targets.
+
 ## Known limitations
 
-- No Now Playing / Lock Screen info, Live Activity or recording yet (Phase 3).
 - No iPhone Duo layouts yet (Phase 4).
-- No Quick Tune editing or import/export, no DSP controls (noise blanker,
-  noise reduction, notch, bandpass), no bandwidth control and no session-limit
-  countdown yet (Phase 2).
+- No passband / bandwidth control yet.
 - Builds signed with a free Apple ID (personal team) expire after 7 days;
   re-run from Xcode to reinstall.
 - App Transport Security is off (`NSAllowsArbitraryLoads`) because most

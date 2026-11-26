@@ -10,15 +10,23 @@ struct ConnectionSection: View {
         let locked = radio.hasSession || radio.isBusy
 
         VStack(alignment: .leading, spacing: 12) {
-            TextField("Receiver address (host:port)", text: $bindable.address)
-                .keyboardType(.URL)
-                .textContentType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.go)
-                .onSubmit { Task { await radio.connect() } }
-                .textFieldStyle(.roundedBorder)
-                .disabled(locked)
+            if let name = radio.receiverName {
+                Text(name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+            }
+            HStack(spacing: 8) {
+                TextField("Receiver address (host:port)", text: $bindable.address)
+                    .keyboardType(.URL)
+                    .textContentType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .onSubmit { Task { await radio.connect() } }
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(locked)
+                FavoritesMenu()
+            }
 
             DisclosureGroup("Passwords", isExpanded: $showsPasswords) {
                 VStack(spacing: 8) {
@@ -36,7 +44,14 @@ struct ConnectionSection: View {
                 .disabled(locked)
 
             HStack(spacing: 12) {
-                StatusLine(status: radio.status, text: radio.statusText, remoteAddress: radio.remoteAddress)
+                VStack(alignment: .leading, spacing: 4) {
+                    StatusLine(status: radio.status, text: radio.statusText, remoteAddress: radio.remoteAddress)
+                    if let countdown = radio.limitCountdownText {
+                        Label(countdown, systemImage: "timer")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Spacer(minLength: 8)
                 Button {
                     Task { await radio.toggleConnection() }
@@ -50,6 +65,13 @@ struct ConnectionSection: View {
                 .buttonStyle(.borderedProminent)
                 .tint(radio.hasSession ? Color.red : Color.accentColor)
                 .disabled(radio.isBusy)
+            }
+
+            if let notice = radio.notice {
+                Label(notice, systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let error = radio.lastError {
@@ -93,5 +115,61 @@ private struct StatusLine: View {
         case .streaming: return .green
         case .failed: return .red
         }
+    }
+}
+
+/// Favorites menu next to the address field: pick one to connect, add the
+/// current address, or remove the current one.
+private struct FavoritesMenu: View {
+    @Environment(RadioController.self) private var radio
+
+    var body: some View {
+        let currentID = radio.currentAddressFavoriteID
+        let trimmedAddress = radio.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentIsFavorite = radio.favorites.contains { favorite in
+            favorite.id == currentID || favorite.address == trimmedAddress
+        }
+
+        Menu {
+            if radio.favorites.isEmpty {
+                Text("No favorites yet")
+            } else {
+                Section("Favorites") {
+                    ForEach(radio.favorites) { favorite in
+                        Button {
+                            Task { await radio.connect(favorite: favorite) }
+                        } label: {
+                            Text(favorite.name)
+                            Text(favorite.address)
+                        }
+                    }
+                }
+            }
+            Section {
+                if currentIsFavorite {
+                    Button(role: .destructive) {
+                        for favorite in radio.favorites
+                        where favorite.id == currentID || favorite.address == trimmedAddress {
+                            radio.removeFavorite(id: favorite.id)
+                        }
+                    } label: {
+                        Label("Remove current address", systemImage: "star.slash")
+                    }
+                } else {
+                    Button {
+                        radio.addCurrentAddressToFavorites()
+                    } label: {
+                        Label("Add current address to favorites", systemImage: "star")
+                    }
+                    .disabled(trimmedAddress.isEmpty)
+                }
+            }
+        } label: {
+            Image(systemName: currentIsFavorite ? "star.fill" : "star")
+                .imageScale(.large)
+                .frame(minWidth: 32, minHeight: 32)
+        }
+        .disabled(radio.isBusy)
+        .accessibilityLabel("Favorites")
     }
 }

@@ -25,11 +25,16 @@ targets:
         excludes:
           - "README.md"
           - "Info.plist"
+      # Live Activity attributes, compiled into the app and the widget extension.
+      - path: Shared
     dependencies:
       - package: KiwiKit
         product: KiwiKit
       - package: KiwiRemoteCore
         product: KiwiRemoteCore
+      # Embedded in the app's PlugIns folder.
+      - target: KiwiRemoteWidgets
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.jeffreyrandow.KiwiRemote
@@ -37,6 +42,10 @@ targets:
         SWIFT_STRICT_CONCURRENCY: complete
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
+        # Your Apple team ID (Xcode > Settings > Accounts, or the 10-character
+        # ID shown under Signing & Capabilities), e.g. "ABCDE12345". Set it
+        # here AND in KiwiRemoteWidgets below so `xcodegen generate` doesn't
+        # reset the team you picked in Xcode.
         DEVELOPMENT_TEAM: ""
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: KiwiRemote/Info.plist
@@ -52,6 +61,12 @@ targets:
         UILaunchScreen: {}
         UIBackgroundModes:
           - audio
+        # Phase 3: Live Activity, and recordings visible in the Files app.
+        NSSupportsLiveActivities: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        # Phase 2: receiver finder (nearest public Kiwis).
+        NSLocationWhenInUseUsageDescription: KiwiSDR Remote uses your location to find receivers near you.
         # Most public Kiwis are plain ws://. NSAllowsArbitraryLoads alone also
         # covers LAN receivers. Do NOT add NSAllowsLocalNetworking here: Apple
         # documents that NSAllowsArbitraryLoads is ignored (treated as NO) when
@@ -65,3 +80,34 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+
+  # Live Activity (Lock Screen and Dynamic Island). WidgetKit, SwiftUI and
+  # ActivityKit are linked automatically through Swift's `import`s.
+  KiwiRemoteWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "27.1"
+    sources:
+      - path: KiwiRemoteWidgets
+        excludes:
+          - "Info.plist"
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.jeffreyrandow.KiwiRemote.Widgets
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: "" # same team ID as the app target above
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: KiwiRemoteWidgets/Info.plist
+        SKIP_INSTALL: "YES"
+    info:
+      path: KiwiRemoteWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: KiwiSDR
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

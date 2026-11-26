@@ -27,7 +27,7 @@ Notes from a real copy fetched 2026-11-26 09:00 GMT (`docs/kiwisdr_com.js`,
 | `users` / `users_max` | `3` / `3` | 69 were full at fetch time; `users_max` mostly 8, 3 or 4 |
 | `snr` | `31,19` | Two numbers (likely all-band, HF); show the first, sort by it |
 | `antenna` | free text | Subtitle |
-| `bands` | `0-30000000` | Hz range; some start at 10 kHz/1.8 MHz, 22 go to 32 MHz |
+| `bands` | `0-30000000` | Hz range, in displayed frequency (transverters included); some start at 10 kHz/1.8 MHz, 22 go to 32 MHz |
 | `freq_offset` | `0.000`, `110000.000` | kHz; non-zero means a transverter (4 receivers) |
 | `status` / `offline` | `active` / `no` | All 835 were active and online: the list is already filtered |
 | `updated` | `Thursday, 26-Nov-2026 08:57:24 GMT` | Staleness |
@@ -65,8 +65,9 @@ Notes from a real copy fetched 2026-11-26 09:00 GMT (`docs/kiwisdr_com.js`,
 - **Distance:** great-circle (haversine) from the user's location (Core
   Location, when-in-use) or a typed place (MapKit search / CLGeocoder) or a
   Maidenhead grid typed directly.
-- **Filters:** minimum SNR; must cover a given frequency (`bands` range
-  plus `freq_offset`); optionally "free channels only", off by default
+- **Filters:** minimum SNR; must cover a given frequency (`bands`, which
+  transverter Kiwis already list in displayed frequencies, e.g. 110–142 MHz
+  with offset 110 000 kHz); optionally "free channels only", off by default
   because of busy rollover.
 - Sanity check with this copy: from New Braunfels, TX the nearest were the
   user's own N5SNT receiver (3 km), then Kiwis 86 km and 91 km away (Austin).

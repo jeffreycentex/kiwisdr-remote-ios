@@ -11,10 +11,9 @@ struct KiwiRemoteApp: App {
                 .environment(radio)
                 .onChange(of: scenePhase) { _, phase in
                     // Audio keeps playing in the background (UIBackgroundModes
-                    // audio); only resume after an interruption on return.
-                    if phase == .active {
-                        radio.sceneDidBecomeActive()
-                    }
+                    // audio). On return: resume after an interruption. Also
+                    // sets the Live Activity's S-meter update rate.
+                    radio.sceneActivityChanged(isActive: phase == .active)
                 }
         }
     }

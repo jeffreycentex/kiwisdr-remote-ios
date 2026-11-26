@@ -5,9 +5,17 @@ import KiwiRemoteCore
 
 /// Plays the Kiwi's mono Float32 audio through `AVAudioEngine`.
 ///
-/// Graph: `AVAudioPlayerNode` → `mainMixerNode` → output. The player is
-/// connected with a mono format at the Kiwi's *actual* sample rate (for
-/// example 11998.987 Hz); the mixer converts to the hardware rate.
+/// Graph: `AVAudioPlayerNode` → `mainMixerNode` → `AVAudioUnitEQ` (local
+/// bandpass and notch) → `outputNode`. The player runs in a mono format at the
+/// Kiwi's *actual* sample rate (for example 11998.987 Hz) and the main mixer
+/// converts it to the hardware format. The EQ sits after the mixer, at the
+/// hardware rate: an effect unit refuses a fractional rate such as
+/// 11998.987 Hz (kAudioUnitErr_FormatNotSupported, -10868, raised as an
+/// Objective-C exception that Swift cannot catch).
+///
+/// EQ bands: 0 = high-pass at the bandpass low edge, 1 = low-pass at the
+/// high edge, 2 = parametric notch (−40 dB). Disabled filters are bypassed
+/// per band.
 ///
 /// ## Thread safety
 ///
@@ -18,8 +26,10 @@ import KiwiRemoteCore
 /// - `enqueue(_:)` may be called from any thread or task. It only hops onto
 ///   the queue with `async`, so the caller (the audio consumer task) never
 ///   blocks and never touches the main actor.
-/// - `start()`, `stop()` run synchronously on the queue (`sync`); call them
-///   from the main actor, never from the queue itself.
+/// - `start()` (async) and `stop()` hop onto the queue with `async`, so the
+///   audio-session calls (`setCategory`, `setActive`), which can block for a
+///   long time, never run on the main thread. Order is kept by the serial
+///   queue: a `stop()` followed by a `start()` runs in that order.
 /// - Notification handlers (interruption, media-services reset, engine
 ///   configuration change) copy the values they need out of the
 ///   `Notification` and hop onto the queue with `async`.
@@ -40,6 +50,9 @@ final class AudioOutput: @unchecked Sendable {
 
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
+    private var eq: AVAudioUnitEQ?
+    /// The local filter settings (only the bandpass / notch fields are used).
+    private var filters = DSPSettings()
     private var format: AVAudioFormat?
     /// Rate of the last stream, used to build the next graph before the first block.
     private var lastSampleRate: Double = 12_000
@@ -69,29 +82,42 @@ final class AudioOutput: @unchecked Sendable {
     /// Seconds of audio scheduled on the player but not yet consumed. Any thread.
     var queuedSeconds: Double { queued.seconds }
 
-    /// Activates the audio session and starts the engine. Call from the main
-    /// actor. Does nothing if already started.
-    func start() throws {
-        try queue.sync {
-            guard !isRunning else { return }
-            try configureAndActivateSession()
-            isRunning = true
-            isInterrupted = false
-            buildEngine(sampleRate: lastSampleRate)
-            try startEngineIfNeeded()
+    /// Activates the audio session and starts the engine on the audio queue,
+    /// off the main thread (Xcode's "AVAudioSession hang risk"). Does nothing
+    /// if already started.
+    func start() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            queue.async { [self] in
+                do {
+                    try startOnQueue()
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
         }
     }
 
     /// Stops playback, tears the engine down and deactivates the session
-    /// (letting other apps' audio resume). Call from the main actor.
+    /// (letting other apps' audio resume). Returns at once; the work runs on
+    /// the audio queue.
     func stop() {
-        queue.sync {
+        queue.async { [self] in
             guard isRunning else { return }
             isRunning = false
             isInterrupted = false
             teardownEngine(stopNodes: true)
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
+    }
+
+    private func startOnQueue() throws {
+        guard !isRunning else { return }
+        try configureAndActivateSession()
+        isRunning = true
+        isInterrupted = false
+        buildEngine(sampleRate: lastSampleRate)
+        try startEngineIfNeeded()
     }
 
     /// Queues one block for playback. Any thread; never blocks.
@@ -107,6 +133,15 @@ final class AudioOutput: @unchecked Sendable {
         queue.async { [self] in
             volume = clamped
             engine?.mainMixerNode.outputVolume = clamped
+        }
+    }
+
+    /// Applies the local bandpass / notch from `dsp`. Any thread; the change
+    /// is applied live on the audio queue.
+    func setFilters(_ dsp: DSPSettings) {
+        queue.async { [self] in
+            filters = dsp
+            applyFilters()
         }
     }
 
@@ -171,12 +206,17 @@ final class AudioOutput: @unchecked Sendable {
             counter.complete(frames, generation: generation)
         }
 
-        // play() raises an ObjC exception if the engine has stopped (e.g. a
-        // configuration change that hasn't been handled yet).
+        // Start only with a running engine (a configuration change may have
+        // stopped it). playAudio() is the iOS 27 throwing replacement for
+        // play(); on failure stay primed and retry with the next block.
         if !isPlaying, engine.isRunning,
            policy.action(queuedSeconds: queued.seconds, isPlaying: false) == .play {
-            player.play()
-            isPlaying = true
+            do {
+                try player.playAudio()
+                isPlaying = true
+            } catch {
+                isPlaying = false
+            }
         }
     }
 
@@ -210,13 +250,33 @@ final class AudioOutput: @unchecked Sendable {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return }
         let engine = AVAudioEngine()
         let player = AVAudioPlayerNode()
+        let eq = AVAudioUnitEQ(numberOfBands: 3)
         engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: format)
-        engine.mainMixerNode.outputVolume = volume
-        engine.prepare()
+        engine.attach(eq)
+        let mixer = engine.mainMixerNode
+        let hardware = engine.outputNode.inputFormat(forBus: 0)
+        let outputFormat: AVAudioFormat? = hardware.sampleRate > 0 && hardware.channelCount > 0 ? hardware : nil
+        do {
+            // connectNode(_:to:format:) is the iOS 27 throwing replacement
+            // for connect(_:to:format:). Player → mixer at the Kiwi rate (the
+            // mixer converts); mixer → EQ → output at the hardware format.
+            try engine.connectNode(player, to: mixer, format: format)
+            engine.disconnectNodeOutput(mixer)
+            try engine.connectNode(mixer, to: eq, format: outputFormat)
+            try engine.connectNode(eq, to: engine.outputNode, format: outputFormat)
+        } catch {
+            // Leave no half-built graph; the next start() or reset rebuilds.
+            engine.stop()
+            return
+        }
+        mixer.outputVolume = volume
         self.engine = engine
         self.player = player
+        self.eq = eq
         self.format = format
+        applyFilters()
+        // No engine.prepare(): it raises an uncatchable Objective-C exception
+        // on a graph error, while engine.start() throws a Swift error.
         lastSampleRate = sampleRate
         isPlaying = false
         isDropping = false
@@ -232,9 +292,13 @@ final class AudioOutput: @unchecked Sendable {
             if let engine, let player {
                 engine.detach(player)
             }
+            if let engine, let eq {
+                engine.detach(eq)
+            }
         }
         engine = nil
         player = nil
+        eq = nil
         format = nil
         isPlaying = false
         isDropping = false
@@ -254,11 +318,56 @@ final class AudioOutput: @unchecked Sendable {
         player.stop()
         queued.reset(sampleRate: sampleRate)
         engine.disconnectNodeOutput(player)
-        engine.connect(player, to: engine.mainMixerNode, format: format)
+        do {
+            // Only the player's input to the mixer changes; mixer → EQ →
+            // output stay at the hardware format.
+            try engine.connectNode(player, to: engine.mainMixerNode, format: format)
+        } catch {
+            // Can't connect at the new rate: rebuild the whole graph instead.
+            buildEngine(sampleRate: sampleRate)
+            try? startEngineIfNeeded()
+            return
+        }
         self.format = format
         lastSampleRate = sampleRate
         isPlaying = false
         isDropping = false
+        applyFilters() // re-clamp to the new Nyquist limit
+    }
+
+    /// Writes `filters` into the EQ bands (queue).
+    private func applyFilters() {
+        guard let eq, eq.bands.count >= 3 else { return }
+        let rate = format?.sampleRate ?? lastSampleRate
+        let nyquistMargin = max(rate / 2 - 50, 100)
+
+        let bandpass = EQMath.clampedBandpass(
+            lowHz: filters.bandpassLowHz,
+            highHz: filters.bandpassHighHz,
+            sampleRate: rate
+        )
+        let highPass = eq.bands[0]
+        highPass.filterType = .highPass
+        highPass.frequency = Float(bandpass.low)
+        highPass.gain = 0
+        highPass.bypass = !filters.bandpassEnabled
+
+        let lowPass = eq.bands[1]
+        lowPass.filterType = .lowPass
+        lowPass.frequency = Float(bandpass.high)
+        lowPass.gain = 0
+        lowPass.bypass = !filters.bandpassEnabled
+
+        let center = min(max(filters.notchHz, 20), nyquistMargin)
+        let notch = eq.bands[2]
+        notch.filterType = .parametric
+        notch.frequency = Float(center)
+        notch.bandwidth = Float(EQMath.octaves(centerHz: center, widthHz: filters.notchWidthHz))
+        notch.gain = -40
+        notch.bypass = !filters.notchEnabled
+
+        eq.globalGain = 0
+        eq.bypass = !(filters.bandpassEnabled || filters.notchEnabled)
     }
 
     // MARK: - Notifications
@@ -266,19 +375,34 @@ final class AudioOutput: @unchecked Sendable {
     private func registerObservers() {
         let center = NotificationCenter.default
 
+        // iOS 27 lifecycle notifications (they replace the deprecated
+        // interruptionNotification / InterruptionType / InterruptionOptions).
+        // A system deactivation is an interruption; a resumption
+        // recommendation ends it. Copy plain values out: the notification
+        // and its context objects are not Sendable.
         observers.append(center.addObserver(
-            forName: AVAudioSession.interruptionNotification,
+            forName: AVAudioSession.didBecomeInactiveNotification,
             object: nil,
             queue: nil
         ) { [weak self] note in
-            // Copy plain values out; the Notification is not Sendable.
-            let typeValue = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            let optionsValue = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
-            guard let typeValue, let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
-            let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsValue ?? 0).contains(.shouldResume)
-            let began = type == .began
+            guard let context = note.userInfo?[AVAudioSession.deactivationContextKey]
+                    as? AVAudioSession.DeactivationContext,
+                  context.source == .system else { return }
             self?.queue.async { [weak self] in
-                self?.handleInterruption(began: began, shouldResume: shouldResume)
+                self?.handleInterruption(began: true, shouldResume: false)
+            }
+        })
+
+        observers.append(center.addObserver(
+            forName: AVAudioSession.resumptionRecommendationNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] note in
+            guard let context = note.userInfo?[AVAudioSession.resumptionContextKey]
+                    as? AVAudioSession.ResumptionContext else { return }
+            let shouldResume = context.recommendation == .shouldResume
+            self?.queue.async { [weak self] in
+                self?.handleInterruption(began: false, shouldResume: shouldResume)
             }
         })
 
@@ -342,13 +466,17 @@ final class AudioOutput: @unchecked Sendable {
     private func handleConfigurationChange(engineID: ObjectIdentifier?) {
         guard isRunning, let engine else { return }
         if let engineID, engineID != ObjectIdentifier(engine) { return }
-        // The engine stopped itself (output hardware changed, e.g. a
-        // different sample rate). Connections are kept; restart and re-prime.
-        player?.stop()
-        isPlaying = false
-        isDropping = false
-        queued.reset(sampleRate: lastSampleRate)
-        guard !isInterrupted else { return }
+        // The engine stopped itself (output hardware changed, e.g. AirPods
+        // with a different sample rate). The mixer → EQ → output links were
+        // made at the old hardware format, so rebuild the graph and re-prime.
+        guard !isInterrupted else {
+            player?.stop()
+            isPlaying = false
+            isDropping = false
+            queued.reset(sampleRate: lastSampleRate)
+            return
+        }
+        buildEngine(sampleRate: format?.sampleRate ?? lastSampleRate)
         try? startEngineIfNeeded()
     }
 }

@@ -3,6 +3,11 @@ import SwiftUI
 /// Root screen: connection, radio (frequency, mode, S-meter, volume) on top,
 /// Quick Tune below. Scrolls on small screens.
 struct ListenView: View {
+    @Environment(RadioController.self) private var radio
+    @State private var receiverList = ReceiverListService()
+    @State private var showsFinder = false
+    @State private var showsDSP = false
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -13,6 +18,7 @@ struct ListenView: View {
                         FrequencyDisplay()
                         ModePicker()
                         SMeterView()
+                        RecordControl()
                         VolumeSlider()
                     }
                     .card()
@@ -25,6 +31,34 @@ struct ListenView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("KiwiSDR")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showsFinder = true
+                    } label: {
+                        Label("Find a receiver", systemImage: "magnifyingglass")
+                    }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    NavigationLink {
+                        RecordingsView(activeRecording: radio.recordingURL)
+                    } label: {
+                        Label("Recordings", systemImage: "list.bullet.rectangle")
+                    }
+                    Button {
+                        showsDSP = true
+                    } label: {
+                        Label("DSP and filters", systemImage: "slider.horizontal.3")
+                    }
+                }
+            }
+            .sheet(isPresented: $showsFinder) {
+                FinderView(service: receiverList)
+            }
+            .sheet(isPresented: $showsDSP) {
+                DSPView()
+                    .presentationDetents([.medium, .large])
+            }
         }
     }
 }

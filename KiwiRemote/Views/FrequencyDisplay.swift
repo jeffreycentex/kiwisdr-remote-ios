@@ -19,6 +19,12 @@ struct FrequencyDisplay: View {
             } else {
                 readout
             }
+            if radio.frequencyRange != .standard {
+                // Transverter or limited receiver: show the range subtly.
+                Text("Range \(Self.rangeText(radio.frequencyRange))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
             stepControls
         }
         .sensoryFeedback(.selection, trigger: stepCount)
@@ -63,7 +69,7 @@ struct FrequencyDisplay: View {
                     .buttonStyle(.borderedProminent)
             }
             if parseFailed {
-                Text("Enter 1–32,000 kHz, e.g. 7074.5 or 7.074 MHz.")
+                Text("Enter \(Self.rangeText(radio.frequencyRange)), e.g. 7074.5 or 7.074 MHz.")
                     .font(.footnote)
                     .foregroundStyle(.red)
             }
@@ -128,19 +134,12 @@ struct FrequencyDisplay: View {
         parseFailed = false
     }
 
-    /// The decimal pad shows "," in comma-decimal locales. FrequencyMath.parse
-    /// reads "," as a thousands separator, so treat a lone comma as the
-    /// decimal point there ("7074,5" → "7074.5"). Text that already has a "."
-    /// ("7,074.5") or more than one comma ("10,000,000 Hz") is left alone.
-    static func normalizedDecimal(_ text: String) -> String {
-        guard Locale.current.decimalSeparator == ",",
-              !text.contains("."),
-              text.filter({ $0 == "," }).count == 1 else { return text }
-        return text.replacingOccurrences(of: ",", with: ".")
+    static func rangeText(_ range: FrequencyRange) -> String {
+        FrequencyText.range(range)
     }
 
     private func commit() {
-        guard let kHz = FrequencyMath.parse(Self.normalizedDecimal(text)) else {
+        guard let kHz = FrequencyMath.parse(FrequencyText.normalizedDecimal(text), range: radio.frequencyRange) else {
             parseFailed = true
             return
         }

@@ -28,7 +28,8 @@ let package = Package(
                 "KiwiRemoteCore",
                 .product(name: "KiwiKit", package: "KiwiKit"),
             ],
-            path: "Tests/KiwiRemoteCoreTests"
+            path: "Tests/KiwiRemoteCoreTests",
+            resources: [.copy("Fixtures")]
         ),
     ],
     swiftLanguageModes: [.v6]
