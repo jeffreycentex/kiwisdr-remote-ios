@@ -130,8 +130,15 @@ public enum KiwiRedirect {
     }
 
     /// The two fatal checks: (a) no TLS → plaintext downgrade; (b) with a
-    /// password, no change of host (case-insensitive, trailing `.` ignored)
-    /// or port. Returns nil when the redirect is allowed.
+    /// password, no change of host (case-insensitive, trailing `.` ignored).
+    /// Returns nil when the redirect is allowed.
+    ///
+    /// Deliberate deviation from the desktop (spec §11.4 refuses a port
+    /// change too): a port change on the same host is allowed with a
+    /// password. Real servers need it: `*.proxy.kiwisdr.com` answers port 80
+    /// with a 307 to the same host on 8073 (spec §13), and a Kiwi's "Next
+    /// Kiwi URL redirect" rolls busy listeners to another port on the same
+    /// address. The password still never leaves the host the user typed.
     public static func securityViolation(
         from current: KiwiEndpoint,
         to target: KiwiEndpoint,
@@ -140,7 +147,7 @@ public enum KiwiRedirect {
         if current.useTLS && !target.useTLS {
             return "Redirect from TLS to plaintext refused"
         }
-        if hasPassword && (current.normalizedHost != target.normalizedHost || current.port != target.port) {
+        if hasPassword && current.normalizedHost != target.normalizedHost {
             return "Redirect to \(target.normalizedHost):\(target.port) refused because a password is set; connect to it explicitly"
         }
         return nil

@@ -1104,6 +1104,15 @@ Findings:
 | Timing | Handshake ~0.25–0.34 s; first audio ~0.9–1.1 s after connect. Frame arrival steady (compressed: mean 171 ms apart, max 186 ms; uncompressed: mean 43 ms, max 69 ms). |
 | TLS | `https://` / port 443 to this Kiwi: TCP connection refused. TLS is an optional Kiwi feature and is off here; a refused connection on 443 should be reported as "this receiver may not support TLS", not as a generic network error. |
 
+**Proxy port 80 and busy rollover** (verified 2026-11-26):
+
+| Item | Observed |
+|---|---|
+| Port 80 on a proxy host | `ws://newbraunfels.proxy.kiwisdr.com:80/<ts>/SND` gets `307 Temporary Redirect` with `Location: http://newbraunfels.proxy.kiwisdr.com:8073/<ts>/SND`: same host and path, port 8073. The public receiver list gives proxy URLs without a port (port 80), so clients meet this redirect in normal use. |
+| URLSession | Calls `willPerformHTTPRedirection` for the WebSocket upgrade; KiwiKit's checks run (verified with `kiwikit-probe`). |
+| Busy rollover | A Kiwi owner can set "Next Kiwi URL redirect": when all channels are busy, new listeners are redirected (typically to another port on the same address), forming a chain the owner must keep acyclic. |
+| KiwiKit deviation | §11.4's password rule refuses a host **or port** change. KiwiKit refuses only a **host** change (and any TLS → plaintext downgrade), so a password still never leaves the host the user typed, while the proxy's 80 → 8073 redirect and same-address rollover work with a password. |
+
 **TLS through a reverse proxy** (`wss://kiwi.x26.de:443`, a third-party public Kiwi, v1.902, 5 s):
 
 | Item | Observed |

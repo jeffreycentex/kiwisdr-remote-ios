@@ -63,7 +63,9 @@ class WebSocket:
         self.status_line = head.split(b"\r\n")[0].decode(errors="replace")
         self.response_headers = head.decode(errors="replace").split("\r\n")[1:]
         if " 101 " not in self.status_line + " ":
-            raise ConnectionError("handshake failed: " + self.status_line)
+            location = [h for h in self.response_headers if h.lower().startswith("location:")]
+            detail = " (%s)" % location[0] if location else ""
+            raise ConnectionError("handshake failed: " + self.status_line + detail)
 
     def _read(self, n):
         while len(self.buffer) < n:

@@ -30,7 +30,7 @@ import Foundation
 ///
 /// HTTP redirects during the upgrade (§11.4): if URLSession reports them
 /// through `willPerformHTTPRedirection`, the delegate applies the spec's
-/// checks (scheme, TLS downgrade, password + host/port change, loop, more
+/// checks (scheme, TLS downgrade, password + host change, loop, more
 /// than 5 hops) and refuses with `.redirectRefused`. Whether
 /// `URLSessionWebSocketTask` calls that delegate method for the upgrade
 /// request is not verified.

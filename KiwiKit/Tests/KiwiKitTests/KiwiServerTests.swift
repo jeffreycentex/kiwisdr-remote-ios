@@ -120,10 +120,12 @@ final class KiwiServerTests: XCTestCase {
         guard case .refuse = KiwiRedirect.resolveMessageRedirect("http://other.example:8073/", from: plain, hasPassword: true) else {
             return XCTFail("password to other host must be refused")
         }
-        // Password + different port refused.
-        guard case .refuse = KiwiRedirect.resolveMessageRedirect("http://kiwi.example.net:8074/", from: plain, hasPassword: true) else {
-            return XCTFail("password to other port must be refused")
-        }
+        // Password + same host, different port: allowed (busy rollover to
+        // the owner's next Kiwi on another port; deviation from the desktop).
+        XCTAssertEqual(
+            KiwiRedirect.resolveMessageRedirect("http://kiwi.example.net:8074/", from: plain, hasPassword: true),
+            .follow(KiwiEndpoint(host: "kiwi.example.net", port: 8074, useTLS: false))
+        )
         // Password + same host (case, trailing dot) and port: allowed.
         guard case .follow(let same) = KiwiRedirect.resolveMessageRedirect(
             "http://KIWI.example.net.:8073/", from: plain, hasPassword: true
@@ -157,5 +159,22 @@ final class KiwiServerTests: XCTestCase {
     func testHopKey() {
         XCTAssertEqual(KiwiEndpoint(host: "Kiwi.Example.", port: 8073, useTLS: false).hopKey, "kiwi.example:8073")
         XCTAssertEqual(KiwiEndpoint(host: "k", port: 443, useTLS: true).hopKey, "https://k:443")
+    }
+
+    /// The real kiwisdr.com proxy answers port 80 with
+    /// `307 Location: http://<host>:8073/<ts>/SND` (spec §13). With a password
+    /// set this must be followed: same host, port change only.
+    func testProxyPort80RedirectFollowedWithPassword() throws {
+        let start = KiwiEndpoint(host: "newbraunfels.proxy.kiwisdr.com", port: 80, useTLS: false)
+        let location = try XCTUnwrap(URL(string: "http://newbraunfels.proxy.kiwisdr.com:8073/1795684333/SND"))
+        XCTAssertEqual(
+            KiwiRedirect.resolveHTTPRedirect(location, from: start, hasPassword: true),
+            .follow(KiwiEndpoint(host: "newbraunfels.proxy.kiwisdr.com", port: 8073, useTLS: false))
+        )
+        // A different host is still refused with a password.
+        let elsewhere = try XCTUnwrap(URL(string: "http://other.proxy.kiwisdr.com:8073/1/SND"))
+        guard case .refuse = KiwiRedirect.resolveHTTPRedirect(elsewhere, from: start, hasPassword: true) else {
+            return XCTFail("password to another host must be refused")
+        }
     }
 }
