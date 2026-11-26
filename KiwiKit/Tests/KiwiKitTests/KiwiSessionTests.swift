@@ -752,7 +752,10 @@ final class KiwiSessionTests: XCTestCase {
 
         let session = harness.session
         let disconnecting = Task { await session.disconnect() }
-        await waitUntil("disconnect is closing") { first.closeCallCount == 1 }
+        // disconnect()'s close is held. The receive loop then closes the same
+        // transport again on its way out (harmless; close is idempotent), so
+        // the count can already be 2 by the first check.
+        await waitUntil("disconnect is closing") { first.closeCallCount >= 1 }
 
         await session.connect()
         let second = try await waitForAttempt(harness, 1)
