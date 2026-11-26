@@ -128,11 +128,18 @@ expose the peer of an open WebSocket.
 
 Notes for the app target:
 
-- **App Transport Security.** `ws://` is plaintext. For receivers on the
-  LAN, add `NSAllowsLocalNetworking`. Most public Kiwis are `ws://` only, so
-  a general client needs `NSAllowsArbitraryLoads` (or per-domain
-  exceptions). Without them, connections fail as `KiwiError.tlsFailure`
-  ("App Transport Security blocked a plaintext connection").
+- **App Transport Security.** `ws://` is plaintext. Choose one:
+  - LAN receivers only: `NSAllowsLocalNetworking`.
+  - Public `ws://` Kiwis too (most of them): `NSAllowsArbitraryLoads` alone,
+    which also covers the LAN. Do **not** add `NSAllowsLocalNetworking`
+    next to it: on iOS 10 and later, `NSAllowsArbitraryLoads` is ignored
+    (treated as NO) when `NSAllowsLocalNetworking` is present.
+  - Or per-domain exceptions under `NSExceptionDomains`.
+
+  Without an exception, connections fail as `KiwiError.tlsFailure`
+  ("App Transport Security blocked a plaintext connection"). Connecting to a
+  LAN address also needs `NSLocalNetworkUsageDescription` for the Local
+  Network permission prompt.
 - **TLS is optional on Kiwis.** A refused connection with TLS on is reported
   as `connectionRefused(tlsRequested: true)` (fatal): suggest turning
   https off.

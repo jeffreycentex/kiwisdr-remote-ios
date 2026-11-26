@@ -1,0 +1,67 @@
+# XcodeGen spec for the KiwiSDR Remote iOS app.
+#   brew install xcodegen
+#   xcodegen generate        # writes KiwiRemote.xcodeproj and KiwiRemote/Info.plist
+# The .xcodeproj is generated and not committed.
+name: KiwiRemote
+
+options:
+  bundleIdPrefix: org.jeffreyrandow
+  deploymentTarget:
+    iOS: "27.1"
+  createIntermediateGroups: true
+
+packages:
+  KiwiKit:
+    path: KiwiKit
+  KiwiRemoteCore:
+    path: KiwiRemoteCore
+
+targets:
+  KiwiRemote:
+    type: application
+    platform: iOS
+    sources:
+      - path: KiwiRemote
+        excludes:
+          - "README.md"
+          - "Info.plist"
+    dependencies:
+      - package: KiwiKit
+        product: KiwiKit
+      - package: KiwiRemoteCore
+        product: KiwiRemoteCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.jeffreyrandow.KiwiRemote
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: KiwiRemote/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_PREVIEWS: "YES"
+    info:
+      path: KiwiRemote/Info.plist
+      properties:
+        CFBundleDisplayName: KiwiSDR
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIBackgroundModes:
+          - audio
+        # Most public Kiwis are plain ws://. NSAllowsArbitraryLoads alone also
+        # covers LAN receivers. Do NOT add NSAllowsLocalNetworking here: Apple
+        # documents that NSAllowsArbitraryLoads is ignored (treated as NO) when
+        # NSAllowsLocalNetworking is present, which would block public ws:// Kiwis.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: KiwiSDR Remote connects to KiwiSDR receivers on your local network.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
