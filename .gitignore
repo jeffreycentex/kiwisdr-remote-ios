@@ -17,3 +17,6 @@ Package.resolved
 # Recordings and local test captures
 *.wav
 *.m4a
+
+# Raw local captures (may contain your public IP)
+KiwiKit/Tools/capture-*.jsonl
