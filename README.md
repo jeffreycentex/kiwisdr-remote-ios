@@ -76,6 +76,9 @@ swift test --package-path KiwiRemoteCore
 
 ## License
 
-To be decided. The desktop client is GPL-3.0-or-later. `KiwiKit` is a
-clean-room Swift implementation written from `docs/protocol/KIWI_PROTOCOL.md`
-and the public IMA-ADPCM specification.
+[MIT](LICENSE). `KiwiKit` is a clean-room Swift implementation written from
+`docs/protocol/KIWI_PROTOCOL.md` and the public IMA-ADPCM specification.
+
+## Privacy
+
+See [PRIVACY.md](PRIVACY.md).

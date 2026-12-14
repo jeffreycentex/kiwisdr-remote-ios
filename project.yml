@@ -58,6 +58,7 @@ targets:
         CFBundleDisplayName: KiwiSDR
         CFBundleShortVersionString: "0.1"
         CFBundleVersion: "1"
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         UIBackgroundModes:
           - audio
