@@ -9,44 +9,73 @@ It keeps the receiver, Quick Tune, and recording features. It leaves out the
 desktop-only features: virtual audio cables, rigctld, the HTTP API, headless
 mode, and the FLDigi/FLAMP decoders.
 
-**Status:** planning. No code yet. See [docs/PLAN.md](docs/PLAN.md) for the
-scope, architecture, and phases, and
-[docs/mockups/duo-layouts.html](docs/mockups/duo-layouts.html) for wireframes.
+**Status:** implemented (Phases 1–5). The iOS app, Live Activity widget
+extension, `KiwiKit` protocol package, and `KiwiRemoteCore` library are built
+and working, including the iPhone Duo split layout and waterfall display. See
+[KiwiRemote/README.md](KiwiRemote/README.md) for setup instructions,
+[KiwiKit/README.md](KiwiKit/README.md) for the protocol library, and
+[docs/PLAN.md](docs/PLAN.md) for architecture notes.
 
-## Scope
+## Features
 
-| Feature | iOS |
+| Feature | Status |
 |---|---|
-| Connect to a Kiwi (host, port, password, TLS) | Yes. Passwords in the Keychain |
-| USB, LSB, AM, AMN, AMW, FMN, bandwidth | Yes |
-| Kiwi noise blanker, Auto Notch, Noise Reduction | Yes (server-side) |
-| Audio Bandpass and Manual Notch | Yes (`AVAudioUnitEQ`) |
-| Quick Tune: 15 buttons, 10-character labels | Yes. Imports and exports desktop `quicktune.txt` |
-| WAV and M4A recording | Yes (`AVAudioFile`), visible in the Files app |
-| Session-limit handling | Yes |
+| Connect to a Kiwi (host, port, password, TLS) | Implemented. Passwords stored in the Keychain |
+| Public receiver finder (`rx.linkfanel.net`), map/list, favorites | Implemented |
+| USB, LSB, AM, AMN, AMW, FMN | Implemented (passband/bandwidth UI not yet added) |
+| Kiwi noise blanker, Auto Notch, Noise Reduction | Implemented (server-side) |
+| Audio Bandpass and Manual Notch | Implemented (`AVAudioUnitEQ`) |
+| Quick Tune: 15 buttons, 10-character labels, editor | Implemented. Imports and exports desktop `quicktune.txt` |
+| WAV and M4A recording | Implemented (`AVAudioFile`), visible in the Files app |
+| Background audio, Lock Screen / Now Playing, Live Activity | Implemented |
+| Session-limit handling and countdown | Implemented |
 | Audio output | iPhone speaker, wired headset, Bluetooth |
-| iPhone Duo inner screen and half-folded mode | Yes (iOS 27.1 SDK) |
-| Virtual cable, rigctld, HTTP API, headless | No |
-| FLDigi / FLAMP decoding | No |
+| iPhone Duo inner screen and half-folded split layout | Implemented (iOS 27.1 SDK `ArrangementView`) |
+| Waterfall display (Duo inner display) | Implemented (`WaterfallSession` + `WaterfallCard`) |
+| Virtual cable, rigctld, HTTP API, headless | Not planned (desktop-only) |
+| FLDigi / FLAMP decoding | Not planned (desktop-only) |
 
-## Planned layout
+## Repository layout
 
 ```
 kiwisdr-remote-ios/
-├── KiwiKit/            Swift package: Kiwi WebSocket protocol, SND/ADPCM, RSSI
-├── KiwiRemote/         SwiftUI app target (Xcode project)
-├── KiwiRemoteTests/
-└── docs/
-    ├── PLAN.md
-    └── mockups/duo-layouts.html
+├── KiwiKit/            Swift package: clean-room Kiwi SND & W/F protocol, codecs, kiwikit-probe CLI
+├── KiwiRemoteCore/     Swift package: settings, Quick Tune, DSP, S-meter, receiver list, geo, waterfall
+├── KiwiRemote/         SwiftUI iOS app target
+├── KiwiRemoteWidgets/  Live Activity widget extension
+├── Shared/             ActivityAttributes shared between the app and widget extension
+├── project.yml         XcodeGen specification (generates KiwiRemote.xcodeproj)
+└── docs/               Plan, protocol spec, captures, app API docs, and icon source
+```
+
+## Quick start
+
+```sh
+brew install xcodegen
+xcodegen generate
+open KiwiRemote.xcodeproj
+```
+
+Select your Apple Developer team for both the `KiwiRemote` and
+`KiwiRemoteWidgets` targets in **Signing & Capabilities**, then build and run.
+See [KiwiRemote/README.md](KiwiRemote/README.md) for simulator and device
+notes.
+
+To run the package unit tests:
+
+```sh
+swift test --package-path KiwiKit
+swift test --package-path KiwiRemoteCore
 ```
 
 ## Requirements
 
 - Xcode 27.1 or later (iOS 27.1 SDK, iPhone Duo simulator)
 - iOS 27.1 or later
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen) to generate `KiwiRemote.xcodeproj`
 
 ## License
 
-To be decided. The desktop client is GPL-3.0-or-later. If KiwiKit ports code
-from `kiwiclient`, check that project's license first.
+To be decided. The desktop client is GPL-3.0-or-later. `KiwiKit` is a
+clean-room Swift implementation written from `docs/protocol/KIWI_PROTOCOL.md`
+and the public IMA-ADPCM specification.
