@@ -17,7 +17,7 @@ Conventions used below:
   operation. "SHOULD" marks reference-client behaviour that is recommended
   but not required by the protocol.
 
-Out of scope: waterfall (`W/F`) streams, extension (`EXT`) streams, IQ and
+Out of scope (the waterfall, `W/F`, is described separately in §14): extension (`EXT`) streams, IQ and
 stereo modes (only detection and skipping is described), "camp" (monitoring
 another user's channel), rigctl, the desktop's HTTP API, digital-mode
 decoding.
@@ -1123,6 +1123,290 @@ Findings:
 | Differences | No `is_multi_core` key. `load_cfg`, `load_dxcfg`, `load_dxcomm_cfg` and `cfg_loaded` were each sent **twice**, the second time after `audio_rate`. The client must tolerate repeats of any key. |
 | `is_local` | `0,1,0`: the second field is 1 even though the client is on the internet, because the Kiwi sees the reverse proxy's local address. So `is_local` reflects what the **server** believes and is not proof the client is local. Use it only as a hint; it must not by itself exempt a session from the client's own limits (§10). |
 
+## 14. Waterfall (W/F) stream
+
+Scope and provenance. Everything in this section comes from the vendored
+kiwiclient library (v1.11, pinned commit 4eb733e) in the desktop repository.
+**The desktop app itself never opens a waterfall socket**: its only stream
+type is `SND` on both `main` and `origin/digitalmodes`, and the only
+waterfall-related item in its own code is an unused `wf_cal` option
+placeholder. The vendored copy also omits the upstream programs that drive
+a waterfall (kiwirecorder, kiwiwfrecorder, microkiwi_waterfall), so the
+library's waterfall *setup* routine is a no-op here; the reference setup
+values below come from a disabled "REMOVE-ME" block inside it. Nothing in
+this section has been checked against a real Kiwi (unlike §13). Items
+marked **[U-n]** are open uncertainties, listed in §14.7. A Swift
+implementation should treat this section as a starting point and verify it
+with a capture before relying on any **[U]** item.
+
+### 14.1 Socket, URL and authentication
+
+| Item | Rule |
+|---|---|
+| Transport | Same as §1: one WebSocket per stream, same scheme/host/port rules, same handshake headers (§1.3), same redirect handling (§11.4), same 1 MiB / 1024-fragment limits. |
+| Path | `/<timestamp>/W/F` (the stream name `W/F`, slash included, replaces `SND`). Example: `ws://kiwi.example.net:8073/1795700000/W/F`. Same optional `/wb` prefix and `?camp` suffix as audio; do not use them. |
+| Timestamp | Built exactly as in §1.2. In kiwiclient both streams take the timestamp from one shared options value, so when one program opens audio and waterfall together **they carry the same timestamp**. Whether the server *requires* this (e.g. to pair the two sockets into one user) is not shown in the source **[U-1]**. Recommendation: use the identical timestamp for the SND and W/F sockets of one session, and generate a fresh one for both on a full reconnect. |
+| One user, both sockets | The library supports both types on the same code path and a stream's type alone selects its URL; the README describes receiving "audio samples, IQ samples, S-meter and waterfall data". Opening W/F **alone** (without SND) is possible in the library (the type is per-object), but whether the server accepts a W/F-only user is not shown **[U-2]**. |
+| Auth | **Yes, the W/F socket authenticates on its own.** Immediately after the upgrade it sends the same auth line as audio (§3), with the same encoding rules: `SET auth t=kiwi p=<p>` or `SET auth t=kiwi p=<p> ipl=<ipl>`. If `SET options=1` is used (kiwiclient's "no local" option) it is sent before auth, on each socket. The desktop never sends `options`; neither should iOS. |
+| Errors | The same MSG error keys (§5.3: `badp`, `too_busy`, `redirect`, `down`) are parsed on W/F exactly as on SND. |
+
+### 14.2 Connection sequence
+
+| Step | Dir | Message | Notes |
+|---|---|---|---|
+| 1 | — | TCP (+TLS) connect, upgrade to `/<ts>/W/F` | As §2 steps 1–2. |
+| 2 | C→S | `SET auth t=kiwi p=<p>[ ipl=<ipl>]` | First message, sent without waiting. |
+| 3 | S→C | `MSG` items | Order server-defined. Keys that matter for W/F: `bandwidth`, `version_maj`, `version_min`, `wf_cal`, `freq_offset`, error keys, and finally `wf_setup`. Others are ignored as in §5.4. |
+| 4 | S→C | `MSG wf_setup` | Flag with no value (kiwiclient only tests the name). **This is the trigger** for the waterfall setup burst, the W/F counterpart of `sample_rate` on SND. |
+| 5 | C→S | Setup burst, in this order (reference values): | Sent back-to-back on receipt of `wf_setup`. |
+| 5a | C→S | `SET zoom=0 cf=<kHz>` (or the old `start=` form, §14.3) | Zoom and centre. Reference block uses zoom 0, cf 0. |
+| 5b | C→S | `SET maxdb=-10 mindb=-110` | |
+| 5c | C→S | `SET wf_speed=1` | Reference comment: "1 Hz". |
+| 5d | C→S | `SET interp=13` | "drop sampling + CIC compensation (Kiwi UI default)". |
+| 5e | C→S | `SET wf_comp=0` or `SET wf_comp=1` | Not in the reference block; see §14.3. Recommended: always send it explicitly as part of the burst **[U-4]**. |
+| 6 | C→S | `SET keepalive` | Sent right after the burst (library does this on `wf_setup`). |
+| 7 | S→C | `W/F` frames (§14.4), then continuously | |
+
+Rules:
+
+- The audio-only commands are **not** sent on W/F: the library suppresses
+  `SET mod=…` on a W/F stream; squelch, generator, AGC, noise blanker,
+  `compression` and `AR OK` are sent only in reaction to SND-only keys.
+- `version_maj`/`version_min` must have been received before the zoom/centre
+  command is built, because they select the command form (§14.3). If they
+  are still unknown at `wf_setup`, the library falls back to the old form.
+  (If `sample_rate` or `audio_rate` ever arrived on a W/F socket the
+  library's generic handler would react with SND commands; whether the
+  server ever sends them on W/F is unknown **[U-3]**. Do not react to them
+  on the W/F socket.)
+- `bandwidth=<Hz>` sets the full span used for all zoom maths (§14.5);
+  default before it arrives is 30 000 kHz.
+- `wf_cal=<int>` is stored as the waterfall calibration value (dB), unless
+  the user overrides it (§14.4).
+- `mkr` is a waterfall-only key the library dispatches to a handler that the
+  vendored copy does not contain; its format is unknown. Ignore it.
+- **Streaming**: the library has no explicit "waterfall connected" state.
+  Recommended definition: connected when the setup burst has been sent in
+  reply to `wf_setup`; streaming once the first `W/F` frame arrives.
+
+### 14.3 Commands
+
+All are text frames starting with `SET `, one per frame, as in §1.4.
+Placeholders: `%d` = decimal integer; `%f` = decimal with exactly six
+fractional digits (e.g. `10000.000000`).
+
+| Command | Template | Units / range | Notes |
+|---|---|---|---|
+| Zoom + centre (server ≥ v1.329) | `SET zoom=<z> cf=<kHz>` | `z` integer 0–14; `cf` kHz, six decimals | Version = maj + min/1000; the new form is used when that is ≥ 1.329. Example: `SET zoom=10 cf=10000.000000`. Live-changeable (re-send to pan/zoom). `cf` is passed through unchanged; whether it is baseband or includes `freq_offset` is not shown **[U-6]**. |
+| Zoom + start (older servers) | `SET zoom=<z> start=<counter>` | `counter` integer, written with six decimals | Used when the server version is < 1.329 or unknown. `counter` = round(start_kHz ÷ full_span_kHz × 2^14 × 1024), where start_kHz = cf − span(z)/2 and must lie in 0…full_span. So the unit of `start` is **one bin at the maximum zoom** (full_span ÷ 16 777 216; 1.788 Hz for 30 MHz), not kHz and not a bin at the current zoom. Example below. |
+| Display range | `SET maxdb=<int> mindb=<int>` | integer dB; reference −10 / −110 | Live-changeable in principle (it is a plain SET). What the server does with it (scales the 8-bit values, or only stores it for the UI) is not shown **[U-7]**. |
+| Speed | `SET wf_speed=<n>` | 1–4 | The library maps a requested 0 to 1 and rejects anything outside 1–4. Only "1 = 1 Hz" is documented; 2–4 are faster, exact rates unknown **[U-8]**. |
+| Compression | `SET wf_comp=<0|1>` | 0 = off, 1 = on | The library's decoding mode follows the last value it **sent** (there is no flag check, see §14.4). Its initial assumption is "compressed". |
+| Bin reduction | `SET interp=<n>` | 0–4 or 10–14 | Requested −1 becomes 13. 13 = "drop sampling + CIC compensation", the Kiwi UI default. Meanings of the other values are not in the source **[U-9]**; use 13. |
+| Keepalive | `SET keepalive` | — | As §9.1, see §14.6. |
+| Auth | §3 | — | First message only. |
+
+Worked example for the old `start=` form: full span 30 000 kHz, zoom 10,
+desired centre 10 000 kHz. Span = 30 000 ÷ 2^10 = 29.296875 kHz; start =
+10 000 − 14.6484375 = 9 985.3515625 kHz; counter = round(9 985.3515625 ÷
+30 000 × 16 777 216) = 5 584 213; command `SET zoom=10 start=5584213.000000`.
+The start actually obtained is 5 584 213 × 30 000 ÷ 16 777 216 =
+9 985.350966 kHz (quantised to 1.788 Hz).
+
+Live changes: the library has no special rule for W/F. Any of the above
+except auth can be sent at any time after the setup burst. Coalesce rapid
+pan/zoom gestures (send at most a few per second) as the desktop does for
+tuning (§4.8).
+
+### 14.4 W/F frame layout
+
+Offsets are from the start of the WebSocket message. All multi-byte header
+fields are **unsigned 32-bit little-endian**.
+
+| Offset | Size | Field | Notes |
+|---|---|---|---|
+| 0 | 3 | ASCII `W/F` (0x57 0x2F 0x46) | Tag. |
+| 3 | 1 | Skip byte | Skipped unread, like the byte after `MSG`. |
+| 4 | 4 | x_bin (start bin) | u32 LE. Meaning not used by the library; most likely the frame's start position in the same max-zoom-bin unit as the `start=` counter **[U-10]**. |
+| 8 | 4 | flags / x-zoom | u32 LE. A packed word of flags and the zoom level the frame was made at; the bit layout is not in the source **[U-10]**. |
+| 12 | 4 | Sequence | u32 LE. |
+| 16 | rest | Payload | Length is whatever remains. |
+
+Payload, uncompressed (`wf_comp=0`): one **unsigned 8-bit** value per bin,
+in increasing frequency order. Expected 1024 bytes (the library's bin count
+is fixed at 1024).
+
+Payload, compressed (`wf_comp=1`): IMA-ADPCM, the **same** algorithm,
+tables and nibble order as audio (§7.1, §7.2: low nibble first, two
+output values per byte), with these differences:
+
+1. **The decoder is reset to predictor 0, index 0 at the start of every
+   W/F frame** (contrast §7.3, where audio state carries over).
+2. After decoding, the library **drops the last 10 decoded values** (its
+   comment: "remove decompression tail"). The remaining values are the bins.
+   Expected: 517 payload bytes → 1034 values → 1024 bins. Whether the 10
+   padding values are really at the end (and not at the start) is not
+   verified **[U-5]**.
+3. The decoded values are signed 16-bit numbers but represent the same
+   0–255 scale as the uncompressed bytes.
+
+Choosing the decoding mode: the library does not look at any per-frame
+flag; it decodes as compressed if it last sent `wf_comp=1` (or never sent
+`wf_comp` at all), and as raw bytes after `wf_comp=0`. A more robust client
+can also check the payload length: about 1024 bytes → uncompressed, about
+517 → compressed **[U-4]**.
+
+Value to dB: **not in the vendored source** **[U-11]**. The library hands
+the 0–255 values to the application unconverted, and separately stores
+`wf_cal` (from `MSG wf_cal=<int>`, unless overridden). Working hypothesis
+to verify with a capture: dBm ≈ value − 255, optionally corrected by
+`wf_cal`. For display only, mapping the value linearly to colour between
+`mindb + 255` and `maxdb + 255` under that hypothesis is a safe start.
+
+Worked example (uncompressed): message bytes
+`57 2F 46 00 | 00 00 00 00 | 00 00 00 00 | 05 00 00 00 | 9B 9A …` (1040 bytes
+total) → tag `W/F`, skip byte 0x00, x_bin 0, flags/zoom word 0, sequence 5,
+bin 0 = 155, bin 1 = 154, … 1024 bins. Under the [U-11] hypothesis bin 0 is
+about −100 dBm.
+
+Worked example (compressed, first payload byte 0x07, decoder fresh at
+0/0): low nibble 7 → step 7, index → 8, difference 0 + 7 + 3 + 1 = 11,
+output 11; high nibble 0 → step 16 (table[8]), index → 7, difference 2,
+output 13. So 0x07 yields bins 11, 13. Continue through the payload, then
+drop the final 10 values.
+
+### 14.5 Bins and frequency
+
+| Quantity | Rule |
+|---|---|
+| Bins per frame | 1024 |
+| Full span (zoom 0) | `bandwidth` ÷ 1000 kHz; 30 000 kHz until `bandwidth` arrives (captures show `bandwidth=30000000`) |
+| Zoom range | 0–14 |
+| Span at zoom z | full_span ÷ 2^z |
+| Hz per bin | span ÷ 1024 |
+| Frame start (requested) | cf − span/2 |
+| Frequency of bin i (requested) | start + i × span ÷ 1024 (left edge of bin i; add half a bin for its centre) |
+| Finest unit (`start=` / probably x_bin) | full_span ÷ 2^24 = 1.788 Hz for 30 MHz |
+
+For a 30 MHz Kiwi:
+
+| Zoom | Span (kHz) | Hz per bin |
+|---|---|---|
+| 0 | 30 000 | 29 296.9 |
+| 1 | 15 000 | 14 648.4 |
+| 2 | 7 500 | 7 324.2 |
+| 3 | 3 750 | 3 662.1 |
+| 4 | 1 875 | 1 831.1 |
+| 5 | 937.5 | 915.5 |
+| 6 | 468.75 | 457.8 |
+| 7 | 234.375 | 228.9 |
+| 8 | 117.1875 | 114.4 |
+| 9 | 58.59375 | 57.2 |
+| 10 | 29.296875 | 28.6 |
+| 11 | 14.6484375 | 14.3 |
+| 12 | 7.32421875 | 7.15 |
+| 13 | 3.662109375 | 3.58 |
+| 14 | 1.8310546875 | 1.79 |
+
+Realigning after a change: the library itself does not detect when frames
+start reflecting a new zoom/centre (it does not read the first two header
+words). Recommended **[U-10]**: derive each frame's actual start frequency
+and zoom from its own header (start = x_bin × full_span ÷ 2^24 kHz; zoom
+from the flags/zoom word) and clear or shift the display whenever they
+differ from the previous frame. Until that is verified, fall back to
+clearing the display on sending a zoom/centre command and discarding frames
+for about one frame period. The server may also clamp a requested centre so
+the span stays inside 0…full_span, which is another reason to trust the
+header over the request **[U-12]**. If the user's displayed frequencies
+include the Kiwi's `freq_offset`, add it to these baseband values.
+
+### 14.6 Rate, bandwidth, keepalive, closing, channels
+
+| Item | Rule |
+|---|---|
+| Frame rate | Set by `wf_speed`; 1 ≈ 1 frame/s. Others unknown **[U-8]**. |
+| Data rate | Per frame ≈ 1040 bytes uncompressed, ≈ 533 compressed (16-byte header + payload), plus WebSocket framing. At `wf_speed=1`: ≈ 1.0 KB/s or ≈ 0.5 KB/s. Scale by the actual frame rate for higher speeds. |
+| Keepalive | `SET keepalive` on the W/F socket too: once after the setup burst, then while frames flow. The library intends "≤ 1 per second" but on W/F compares fractional seconds, so in practice it sends one keepalive **after every W/F frame** (on SND it correctly uses whole seconds). Recommended: a 1-second timer per socket, independent of frame arrival, as §9.2 recommends for audio. Each socket needs its own keepalives. |
+| Read timeout | As §9.3 (10 s with no bytes → lost). At speed 1 a frame arrives about every second, so 10 s is still a sensible threshold. |
+| Closing | Each socket is closed independently (same close procedure as §11.1). Nothing in the protocol layer closes the other socket. At the application level kiwiclient stops all streams together: when any worker's stream ends, a shared "run" flag is cleared and every other stream stops too. Whether the **server** drops W/F when the paired SND closes (or vice versa) is unknown **[U-13]**. Recommendation: treat the waterfall as subordinate to audio — close W/F whenever SND closes, and reconnect W/F only after SND is connected again (kiwiclient delays dependent streams by 3 s "to let snd/wf get established first"). A W/F failure should not tear down audio. |
+| Channels | Not in the source **[U-14]**. Captures show `rx_chans=8` on SND; no waterfall-channel count was captured. |
+
+### 14.7 Open uncertainties (waterfall)
+
+1. **[U-1] Timestamp pairing.** kiwiclient gives both sockets the same
+   timestamp because they share one options value; the source does not
+   say whether the server needs it. Use the same value.
+2. **[U-2] W/F without SND.** Not shown whether a Kiwi accepts a
+   waterfall-only user, or whether it counts against `too_busy` separately.
+3. **[U-3] SND keys on W/F.** Whether the server sends `audio_rate`/
+   `sample_rate` on a W/F socket. Ignore them there.
+4. **[U-4] Default compression and how to detect it.** The library assumes
+   compressed until it sends `wf_comp=0` and never checks a flag. Send
+   `wf_comp` explicitly; sanity-check by payload length (≈1024 vs ≈517).
+5. **[U-5] Position of the 10 ADPCM padding values.** The library drops
+   them from the **end**. If a capture shows the spectrum shifted by 10 bins
+   relative to an uncompressed frame of the same settings, drop them from
+   the start instead. Verify by comparing `wf_comp=0` and `wf_comp=1`
+   frames.
+6. **[U-6] `cf` baseband or offset.** For audio `freq=` is baseband
+   (`freq_offset` removed, §4.4); the old `start=` maths only accepts
+   0…full_span, implying baseband. Send baseband `cf` (subtract
+   `freq_offset`).
+7. **[U-7] Effect of `maxdb`/`mindb`.** Whether the server scales the
+   payload by them. If changing them changes the payload values, the dB
+   formula must account for it.
+8. **[U-8] `wf_speed` 2–4 rates** and whether 0 (off) is accepted by the
+   server (the library never sends 0).
+9. **[U-9] `interp` values** other than 13.
+10. **[U-10] Header words.** Meaning of x_bin and the bit layout of the
+    flags/zoom word (likely zoom in the low bits and flags, possibly
+    including a compression flag, in the high bits) are not in the source.
+    Verify with a capture by changing zoom and centre.
+11. **[U-11] Value → dBm.** Not in the vendored source; hypothesis
+    value − 255 (+ `wf_cal` correction). Verify against the SND S-meter on a
+    steady carrier.
+12. **[U-12] Server clamping** of cf/zoom at band edges.
+13. **[U-13] Cross-socket close behaviour** on the server side.
+14. **[U-14] Channel accounting**: whether W/F uses one of the `rx_chans`
+    receiver channels, a separate (possibly smaller) set of waterfall
+    channels, or the SND user's channel.
+15. **Frame size.** The library assumes 1024 bins; do not hard-code the
+    payload length — size buffers from the received message.
+
+### 14.8 Verified against real Kiwis (2026-11-26)
+
+Two captures, v1.902, `bandwidth=30000000`, `freq_offset=0`: the LAN Kiwi
+with SND and W/F on the same timestamp, and the kiwisdr.com proxy with
+**W/F only**. Same results on both unless noted. These findings take
+precedence over §14.1–14.7 where they differ.
+
+| Item | Finding |
+|---|---|
+| U-2 W/F alone | **Accepted.** The proxy run opened only W/F and streamed normally. |
+| Channel keys (U-14) | W/F receives `rx_chan=<n>` (the channel it was given: 4 in both runs), `wf_chans=3`, `wf_chans_real=3`, `wf_share=1`, `rx_chans=8`. The Kiwi was in the **"Full 8 channel" FPGA mode**: three waterfall cores are **shared across all 8 channels** (`wf_share=1`), so every channel gets a waterfall, with a speed penalty when many channels use high zoom, and maximum zoom limited to 11. In modes without sharing (`wf_share=0`), `wf_chans` is the number of channels that get a waterfall at all; a client must treat "no W/F frames" as a normal outcome there and keep audio running. |
+| Other W/F-only keys | `wf_fft_size=1024`, `wf_fps=23`, `wf_fps_max=23`, `zoom_max=14`, `zoom_cap=11`, `kiwi_up=1`, `center_freq=15000000`, `extint_list_json`. **Usable maximum zoom = min(`zoom_max`, `zoom_cap`)**: `zoom_cap=11` is the Full 8 channel limit (15 kHz span). W/F does **not** get `audio_rate`/`sample_rate` (U-3 settled: never). The proxy W/F also got `load_cfg`/`load_dxcfg`/`load_dxcomm_cfg` (LAN W/F with SND did not). |
+| Server echoes | After each zoom/centre command the server sends `MSG zoom=<z> start=<counter>`; after `wf_speed` it sends `MSG wf_fps=<n>`. Also `request_dx_update` after setup, and periodic `antsw_AntennaDenySwitching=0` (ignore). The echo is the authoritative view; use it with the frame header. |
+| Byte 3 | 0x20 (space), as with `MSG`. |
+| x_bin (U-10) | **The start of the frame in max-zoom bins** (full_span ÷ 2^24 units, same as `start=`). zoom 10 / cf 10000 → 5 584 213; zoom 5 / cf 7100 → 3 708 463 (6 631.25 kHz); zoom 0 → 0. Frame start kHz = x_bin × full_span_kHz ÷ 2^24. |
+| word at 8 (U-10, U-4) | **Low bits = zoom; bit 16 (0x00010000) = payload is compressed.** Seen: `00000000`, `0000000a`, `0001000a`, `00000005`, `00000003`. Decode by this flag, not by what was last sent. |
+| Compression (U-4) | `wf_comp=1` produced compressed frames at zoom 10 (517-byte payload, flag set) but **not at zoom 0** (still 1024 raw bytes, flag clear). So the server does not compress zoom 0. The server's default when `wf_comp` is never sent could not be determined (that phase was at zoom 0). Send `wf_comp` explicitly and decode by the flag. |
+| ADPCM padding (U-5) | **The 10 extra values are at the start, not the end.** Decoded frames begin with a settling ramp (11, 41, 53, …); dropping the first 10 values gives the best match to the uncompressed frames of the same view (mean abs. difference 1.97 vs 3.15 for dropping the last 10, LAN; 2.15 vs 3.09, proxy). Decode 517 bytes → 1034 values, keep values 10…1033. Decoder reset per frame confirmed (identical ramp in every frame). |
+| maxdb/mindb (U-7) | **No effect on the payload** (median 169.5 → 170.0 LAN, 169.2 → 169.2 proxy after shifting both by 20 dB). It is display-only; apply the colour range on the client. |
+| Value → dBm (U-11) | **dBm per bin = value − 255 + wf_cal** (`wf_cal=-13` here). Check: integrating the bins over the 9.8 kHz AM passband around WWV 10 MHz with that formula gives −87.5 dBm; the SND S-meter median over the same seconds was −88.2 dBm (range −91.4 … −84.6). |
+| Speed (U-8) | `wf_speed=1` → 1.0 frame/s; `wf_speed=4` → `MSG wf_fps=23`, measured 21.5 frames/s (LAN) and 19.3 (proxy). Speeds 2 and 3 not measured. |
+| `start=` rounding | The server **rounds the counter down**: `cf=7100` at zoom 5 gives 3 708 463.79, echoed as `start=3708463`. Use floor, not round, when building the old `start=` form (this corrects §14.3). |
+| Clamping (U-12) | zoom 3 with cf 300 kHz (start would be negative) → server clamps: echo `start=0`, frame x_bin 0. Trust the echo/header. |
+| Change latency | Frames with the new header arrived 0.1–0.4 s (LAN) and about 1.2 s (proxy) after the command; frames in between still carry the old header. Realign by header, as §14.5 recommends. |
+| Timestamps (U-1) | Same timestamp for SND and W/F worked; W/F with no SND also worked. Pairing is not required. |
+| Data rate | Uncompressed at zoom 0 at speed 1: about 1.05 KB/s. At speed 4: about 22 KB/s uncompressed, about 11 KB/s compressed. |
+
+Still open: U-6 (cf with a non-zero `freq_offset`, not testable here),
+U-9 (other `interp` values), U-13 (server close behaviour across sockets),
+the 4th-W/F-user behaviour, speeds 2–3, and the default compression at
+zoom > 0.
+
+---
+
 ## Appendix A. Claim → source location (for the reviewer)
 
 Paths are relative to the desktop repository root
@@ -1222,3 +1506,42 @@ commit 055a9a8 (branch `origin/digitalmodes`); line numbers marked
 | HTTP redirect handling, loop detection, scheme/port rules | kiwiremote/radio.py:149-184 |
 | Redirect security checks | kiwiremote/radio.py:63-67 |
 | MSG redirect port/TLS rules, counter, delay | kiwiremote/radio.py:490-508 |
+
+### §14 (waterfall)
+
+Paths as above; "client.py" is third_party/kiwiclient/kiwi/client.py at the
+pinned kiwiclient commit (third_party/kiwiclient/REVISION). The vendored
+kiwiclient is identical on `main` and `origin/digitalmodes`.
+
+| Claim | Source location |
+|---|---|
+| Desktop never uses W/F; stream type SND only; `wf_cal` placeholder only (both branches) | kiwiremote/radio.py:122, 135 (main and origin/digitalmodes); no other W/F code in `git grep` of either branch outside third_party |
+| Vendored set omits kiwirecorder etc.; pinned v1.11 | fetch_kiwiclient.py:17-19; third_party/kiwiclient/README.md:62-63, 79 |
+| Path `/<ts>/W/F` from stream type; same `/wb`, `?camp` | client.py:161-163, 292-293 |
+| Timestamp from shared options value | client.py:163; kiwiremote/radio.py:124 |
+| README: audio, IQ, S-meter and waterfall streams | third_party/kiwiclient/README.md:7, 109 |
+| Auth (and optional `SET options=1` first) sent on W/F too | client.py:887-892, 195-203 |
+| Error keys parsed on any stream | client.py:475-498 |
+| `wf_setup` triggers setup + keepalive | client.py:523-527 |
+| Setup routine is a no-op; reference W/F values zoom 0/cf 0, maxdb −10/mindb −110, wf_speed 1 "1 Hz", interp 13 | client.py:852-864 |
+| `SET mod` suppressed on W/F | client.py:334-335 |
+| SND-only replies come from `audio_rate`/`sample_rate` handlers | client.py:503-514 |
+| `bandwidth` sets full span (kHz); default 30 000 | client.py:288, 521-522 |
+| `wf_cal` stored unless overridden | client.py:528-530 |
+| `mkr` dispatched to a handler absent from the vendored file | client.py:501-502 (no definition in kiwi/) |
+| Version = maj + min/1000; set when both known | client.py:428-432, 531-536 |
+| `zoom=%d cf=%f` when ≥ 1.329, else `zoom=%d start=%f` with counter | client.py:377-382 |
+| Span = full ÷ 2^zoom; MAX_ZOOM 14; 1024 bins | client.py:288-290, 384-387 |
+| Counter formula and quantised start | client.py:389-395 |
+| `SET maxdb=%d mindb=%d` | client.py:397-398 |
+| `SET wf_comp=%d`, sets decode mode; initial assumption compressed | client.py:411-414, 244 |
+| `SET wf_speed=%d`, 0→1, range 1–4 | client.py:416-420 |
+| `SET interp=%d`, −1→13, ranges 0–4 / 10–14, comment | client.py:422-426 |
+| W/F tag, skip 1 byte, keepalive per frame (fractional-second compare) vs SND whole seconds | client.py:559-571 |
+| Header three u32 LE (x_bin, flags/x-zoom, seq), payload from +12 of body | client.py:732-734 |
+| Compressed: decoder reset per frame, drop last 10; uncompressed: u8 per bin | client.py:738-744 |
+| Same IMA decoder (tables, low nibble first) | client.py:36-95, 233 |
+| Values handed to application unconverted | client.py:744, 840-844 |
+| Close per socket; shared stream-closed queue | client.py:226, 894-908 |
+| All streams stop together; 3 s delay for dependent streams | third_party/kiwiclient/kiwi/worker.py:31-32, 44, 124 |
+| `bandwidth=30000000`, `rx_chans=8`, no waterfall-channel key in SND sessions | kiwisdr-remote-ios docs/protocol/captures/capture-adpcm-v1.902.jsonl |

@@ -58,6 +58,17 @@ final class RadioController {
         set { settings.compression = newValue; saveSettings() }
     }
 
+    /// Waterfall preferences (Duo inner display).
+    var waterfallSettings: WaterfallSettings {
+        get { settings.waterfall }
+        set {
+            guard newValue != settings.waterfall else { return }
+            settings.waterfall = newValue
+            saveSettings()
+            waterfall.apply(settings: newValue)
+        }
+    }
+
     /// Format for the next recording (not changed while recording).
     var recordingFormat: RecordingFormat {
         get { settings.recordingFormat }
@@ -139,6 +150,8 @@ final class RadioController {
     /// Receives every `KiwiAudioBlock` of every session, on the audio
     /// consumer task (off the main actor). For the recorder (Phase 3).
     let audioTap = AudioBlockTap()
+    /// Waterfall for the inner display; runs only while audio streams.
+    let waterfall = WaterfallController()
 
     // MARK: Session plumbing
 
@@ -413,6 +426,9 @@ final class RadioController {
     private func tearDownSession(stopAudio: Bool) async {
         let old = session
         session = nil
+        // A periodic reset (audio kept running) brings the same receiver
+        // back: keep the waterfall's picture and view.
+        waterfall.detach(keepView: !stopAudio)
         eventsTask?.cancel()
         audioTask?.cancel()
         eventsTask = nil
@@ -585,6 +601,9 @@ final class RadioController {
             if !liveActivity.isActive {
                 liveActivity.start(receiverName: receiverDisplayName, state: activityState())
             }
+            if let server = currentServer {
+                waterfall.attach(server: server, tunedKHz: settings.frequencyKHz, settings: settings.waterfall)
+            }
             Task { [weak self] in
                 let address = await source.remoteAddress
                 guard let self, source === self.session else { return }
@@ -595,6 +614,9 @@ final class RadioController {
             }
         case .reconnecting(let attempt, let after):
             limitState?.markDisconnected()
+            // Don't let the waterfall retry on its own while audio does; it is
+            // re-attached when audio is streaming again.
+            waterfall.detach(keepView: true)
             reconnectDeadline = Date().addingTimeInterval(Self.seconds(after))
             let seconds = Int(Self.seconds(after).rounded(.up))
             setStatus(.reconnecting, text: "Reconnecting in \(seconds) s (attempt \(attempt))")
@@ -734,6 +756,7 @@ final class RadioController {
         saveSettings()
         refreshSystemUI()
         pushTuning()
+        waterfall.followTuning(kHz: rounded)
     }
 
     func setMode(_ mode: KiwiMode) {

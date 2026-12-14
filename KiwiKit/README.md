@@ -24,8 +24,8 @@ Or open `Package.swift` in Xcode.
 
 | Type | Purpose |
 |---|---|
-| `KiwiServer` | Host, port (8073 / 443 default), TLS, access and exemption passwords, user name. `url(timestamp:)` builds `ws[s]://host:port/<ts>/SND`. `KiwiServer(address:)` parses typed text. |
-| `KiwiSession` (actor) | `connect()`, `disconnect()`, `tune(frequencyKHz:mode:passband:)`, `setNoiseBlanker(enabled:gateMicroseconds:threshold:)`, `setNoiseReduction(_:)`, `setAutoNotch(_:)`, `setCompression(_:)`; two streams, `events` and `audio`; `frequencyHz` (requested), `tunedFrequencyHz` (sent after clamping), `remoteAddress`. |
+| `KiwiServer` | Host, port (8073 / 443 default), TLS, access and exemption passwords, user name. `url(timestamp:)` builds `ws[s]://host:port/<ts>/SND`; `url(pathTimestamp:stream:)` with `.waterfall` builds `.../<ts>/W/F`. `KiwiServer(address:)` parses typed text. |
+| `KiwiSession` (actor) | `connect()`, `disconnect()`, `tune(frequencyKHz:mode:passband:)`, `setNoiseBlanker(enabled:gateMicroseconds:threshold:)`, `setNoiseReduction(_:)`, `setAutoNotch(_:)`, `setCompression(_:)`; two streams, `events` and `audio`; `frequencyHz` (requested), `tunedFrequencyHz` (sent after clamping), `remoteAddress`, `urlTimestamp` (for an optional matching W/F socket). |
 | `KiwiEvent` | Control events on `events` (unbounded, never dropped): `stateChanged`, `serverMessage(key:value:)`, `frequencyClamped`, `error(KiwiError)`. |
 | `KiwiAudioBlock` | On `audio` (keeps the newest 256 if the consumer lags): Float samples in -1...1 at the server's actual `sample_rate`, sequence, and the frame's S-meter `rssiDBm` (there is no separate RSSI event; throttle the meter yourself). |
 | `KiwiConnectionState` | `idle`, `connecting`, `authenticating`, `streaming`, `reconnecting(attempt:after:)`, `disconnected(reason:)`. |
@@ -144,9 +144,57 @@ Notes for the app target:
   as `connectionRefused(tlsRequested: true)` (fatal): suggest turning
   https off.
 
+## Waterfall
+
+`WaterfallSession` (actor) opens the receiver's waterfall on its own socket
+(`ws://host:port/<ts>/W/F`, spec §14). It is independent of `KiwiSession`:
+own auth, 1 s keepalive timer, 10 s receive timeout; a waterfall failure never
+touches audio. It follows `MSG redirect` like audio but never retries on
+errors: after `.failed` and `.closed`, call `connect()` again when it suits
+the app (spec §14.6: treat the waterfall as subordinate to audio). Receiving
+no frames is normal (a v1.902 Kiwi had 8 audio but only 3 waterfall
+channels).
+
+| Type | Purpose |
+|---|---|
+| `WaterfallSession` | `connect()`, `disconnect()`, `setView(zoom:centerKHz:)` (zoom clamped to `info.maxZoom`; at most 4 commands/s, last wins), `setSpeed(_:)` (1...4), `setCompression(_:)`; streams `events` and `frames` (newest 8 kept); `info`, `isReady`, `lastError`. |
+| `WaterfallEvent` | `connecting`, `ready(WaterfallServerInfo)` (setup burst sent), `viewChanged(zoom:startKHz:)` (server echo, authoritative), `failed(String)`, `closed`. |
+| `WaterfallServerInfo` | Full span (`bandwidth`), usable max zoom (min of `zoom_max`, `zoom_cap`), `wf_cal`, `rx_chan`, `wf_chans`, `wf_fps_max`, `wf_fps`, `freq_offset`, version. |
+| `WaterfallFrame` | Parsed `W/F` line: `sequence`, `zoom`, `isCompressed`, `startCounter` (x_bin), `values` (0...255 per bin, decoded by the frame's own flag), `startKHz(fullSpanKHz:)`, `spanKHz(fullSpanKHz:)`. |
+| `WaterfallMath` | `startCounter(centerKHz:zoom:fullSpanKHz:)`, `dBm(value:calibrationDB:)` (value − 255 + wf_cal), `decodeCompressed(_:)`. |
+| `WaterfallCommand` | The W/F command strings (`cf=` form for servers ≥ 1.329, `start=` form otherwise). |
+
+Frequencies are baseband (0…full span), as in the frame header and the
+server's echo; add `info.frequencyOffsetKHz` for display. Place each line by
+its own header (`startKHz`, `zoom`), not by the last request: after a view
+change, frames with the old header keep coming for 0.1–1.2 s. `maxdb`/`mindb`
+are display-only, so apply the colour range on the client.
+
+```swift
+let audioTimestamp = await audio.urlTimestamp // optional; pairing is not required
+let waterfall = WaterfallSession(server: server, timestamp: audioTimestamp,
+                                 zoom: 10, centerKHz: 10_000)
+Task {
+    for await event in waterfall.events {
+        if case .failed(let reason) = event { status.showWaterfall(reason) }
+    }
+}
+Task {
+    for await line in waterfall.frames {
+        let info = await waterfall.info
+        let start = line.startKHz(fullSpanKHz: info.fullSpanKHz)
+        let span = line.spanKHz(fullSpanKHz: info.fullSpanKHz)
+        let dBm = line.values.map { WaterfallMath.dBm(value: $0, calibrationDB: info.calibrationDB) }
+        display.append(dBm, startKHz: start, spanKHz: span)
+    }
+}
+await waterfall.connect()
+await waterfall.setView(zoom: 5, centerKHz: 7_100) // pan/zoom gestures: call freely
+```
+
 ## Clean room
 
-Implemented from docs/protocol/KIWI_PROTOCOL.md (sections 1-12) and the
+Implemented from docs/protocol/KIWI_PROTOCOL.md (sections 1-14) and the
 public IMA ADPCM standard; not derived from kiwiclient source.
 
 ## Live check: `kiwikit-probe`

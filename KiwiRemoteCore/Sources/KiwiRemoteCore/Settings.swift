@@ -20,6 +20,7 @@ public struct ReceiverSettings: Codable, Sendable, Equatable {
     public var recordingFormat: RecordingFormat
     /// 0...1.
     public var volume: Double
+    public var waterfall: WaterfallSettings
 
     /// All defaults, empty address.
     public init() {
@@ -35,6 +36,7 @@ public struct ReceiverSettings: Codable, Sendable, Equatable {
         self.dsp = DSPSettings()
         self.recordingFormat = .wav
         self.volume = 0.8
+        self.waterfall = WaterfallSettings()
     }
 
     /// The mode for `modeWireName`, falling back to AM for unknown names.
@@ -56,6 +58,7 @@ public struct ReceiverSettings: Codable, Sendable, Equatable {
         case dsp
         case recordingFormat
         case volume
+        case waterfall
     }
 
     /// Tolerant decoding: a missing or unreadable field takes its default, so
@@ -100,6 +103,8 @@ public struct ReceiverSettings: Codable, Sendable, Equatable {
         } else {
             self.volume = fallback.volume
         }
+        self.waterfall = (try? container.decodeIfPresent(WaterfallSettings.self, forKey: .waterfall))
+            ?? fallback.waterfall
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -116,6 +121,7 @@ public struct ReceiverSettings: Codable, Sendable, Equatable {
         try container.encode(dsp, forKey: .dsp)
         try container.encode(recordingFormat, forKey: .recordingFormat)
         try container.encode(volume, forKey: .volume)
+        try container.encode(waterfall, forKey: .waterfall)
     }
 }
 

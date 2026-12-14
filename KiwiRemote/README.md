@@ -79,9 +79,34 @@ S-meter, frequency math, playback buffer policy) packages from this repo.
 - After `xcodegen generate`, select your team for both the KiwiRemote and
   KiwiRemoteWidgets targets.
 
+## What Phase 4 adds
+
+- **iPhone Duo inner display:** when the window is regular width and regular
+  height, the Listen screen becomes an `ArrangementView` split. The radio
+  pane has the status, a larger frequency readout, mode, S-meter, recording
+  and volume. The controls pane has Quick Tune (wider buttons), the connection
+  fields and one-tap DSP toggles ("All settings" opens the DSP sheet). Each
+  pane scrolls on its own. The split follows portrait/landscape and the
+  half-folded posture by itself; the app doesn't use hinge updates for
+  layout.
+- **Cover screen and other iPhones:** unchanged single column.
+
+### Testing with the iPhone Duo simulator
+
+1. In Xcode 27.1, open the Device Hub and
+   add an iPhone Duo simulator if there isn't one.
+2. Run the app on it and use the simulator's posture controls:
+   - **Inner display, flat, portrait:** radio pane on top, controls below.
+   - **Inner display, flat, landscape:** radio pane leading, controls
+     trailing.
+   - **Half-folded:** the split resizes around the fold; check that nothing
+     tappable sits on the crease and both panes still scroll.
+   - **Closed (cover screen):** the single-column layout.
+3. Xcode previews: `ListenView` has a "Compact" and a "Regular (Duo inner
+   display)" preview.
+
 ## Known limitations
 
-- No iPhone Duo layouts yet (Phase 4).
 - No passband / bandwidth control yet.
 - Builds signed with a free Apple ID (personal team) expire after 7 days;
   re-run from Xcode to reinstall.

@@ -7,8 +7,10 @@
 ///
 /// - `Protocol/`: pure wire-format code: `KiwiCommand` (client commands),
 ///   `KiwiServerMessage` (MSG parsing), `SNDFrame` (audio frames),
-///   `KiwiFrame` (tag dispatch), `KiwiMode` / `Passband`, `KiwiEncoding`.
-/// - `Session/`: `KiwiSession` (connection actor), `KiwiTransport` and
+///   `KiwiFrame` (tag dispatch), `KiwiMode` / `Passband`, `KiwiEncoding`,
+///   `WaterfallFrame` / `WaterfallMath` / `WaterfallCommand` (W/F stream).
+/// - `Session/`: `KiwiSession` (connection actor), `WaterfallSession`
+///   (waterfall actor), `KiwiTransport` and
 ///   `URLSessionKiwiTransport`, `KiwiServer`, `KiwiEvent`,
 ///   `SessionLimitPolicy`.
 public enum KiwiKit {

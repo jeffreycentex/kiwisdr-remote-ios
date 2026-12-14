@@ -10,7 +10,17 @@ struct FrequencyDisplay: View {
     @State private var parseFailed = false
     @State private var stepCount = 0
     @FocusState private var fieldFocused: Bool
-    @ScaledMetric(relativeTo: .largeTitle) private var digitSize: CGFloat = 44
+    /// Readout size at the default Dynamic Type size; scales with it, and
+    /// shrinks (minimumScaleFactor) when the pane is narrow.
+    @ScaledMetric private var digitSize: CGFloat
+
+    /// How far the readout may shrink to fit the width.
+    private let minimumScaleFactor: CGFloat
+
+    init(digitSize: CGFloat = 44, minimumScaleFactor: CGFloat = 0.5) {
+        _digitSize = ScaledMetric(wrappedValue: digitSize, relativeTo: .largeTitle)
+        self.minimumScaleFactor = minimumScaleFactor
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -36,7 +46,7 @@ struct FrequencyDisplay: View {
                 Text(FrequencyMath.display(kHz: radio.frequencyKHz))
                     .font(.system(size: digitSize, weight: .medium, design: .monospaced))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.5)
+                    .minimumScaleFactor(minimumScaleFactor)
                     .contentTransition(.numericText())
                 Text("kHz")
                     .font(.title3)

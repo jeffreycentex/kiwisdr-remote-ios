@@ -71,32 +71,40 @@ access keeps Bluetooth in A2DP (high quality) instead of the headset profile.
 
 ## iPhone Duo
 
+Layout uses `ArrangementView` only. Apple's guidance is not to drive layout
+from hinge updates, so the app does not use `onHingeChange`; the split
+arrangement adapts to portrait, landscape and half-folded postures itself.
+
 iOS 27.1 SDK APIs used:
 
-- `ArrangementView` with `.arrangementViewStyle(.split)`: primary and secondary
-  views side by side on the inner screen.
-- `.onHingeChange { old, new in ... }`: `hinge.status` is `.closed`,
-  `.partiallyOpen` or `.fullyOpen`; `hinge.angle.degrees` updates continuously.
-- `GeometryProxy.reservedRegions(kind:)`: `.division` is the fold crease,
-  `.occlusion` covers the Dynamic Island, cameras and window controls.
-- `toolbarVerticalBehavior(_:)` and `@Environment(\.toolbarVerticalEdge)`:
-  vertical system bars on the outer screen and in inner-screen landscape.
-- `toolbarVerticalCompressionBehavior(.prefersTabBar)` if the vertical bar
-  runs out of room.
+- `ArrangementView { primary } secondary: { secondary }` with
+  `.arrangementViewStyle(.split)`: portrait puts the primary on top,
+  landscape puts it on the leading side; sizes adapt when half-folded. On a
+  closed iPhone Duo in landscape a split shows only the primary view.
+- `.splitArrangementLayoutRatio(0.55)` on the primary pane.
+- The `ArrangementView` is the `NavigationStack`'s root content, not inside a
+  `ScrollView` or other layout container; each pane has its own `ScrollView`.
+  No `NavigationSplitView` or `TabView` inside it.
+- Vertical toolbars: `toolbarVerticalBehavior` stays at its default
+  (automatic).
 
-### Layouts
+### Layouts (as built in Phase 4)
 
-1. **Outer screen (closed):** single column with tabs: Listen, Record, DSP,
-   Settings. Vertical bars stay `.automatic`; tuning controls go on the edge
-   opposite `toolbarVerticalEdge`.
-2. **Inner screen, flat:** `ArrangementView(.split)`.
-   - Primary: large frequency readout, S-meter, mode, bandwidth, tuning wheel.
-   - Secondary: all 15 Quick Tune buttons, recording, DSP toggles, audio route
-     and volume.
-3. **Half-folded (`.partiallyOpen`):** "desk radio." One half shows frequency
-   and S-meter; the other has the tuning wheel, Quick Tune grid and record
-   button. The split comes from the `.division` rect so nothing tappable sits
-   on the crease.
+The Listen screen chooses by size class:
+
+1. **Compact width or height** (every iPhone, and the closed Duo's cover
+   screen): the single scrolling column from Phases 1–3.
+2. **Regular width and height** (the Duo's inner display, flat or
+   half-folded): `ArrangementView(.split)`.
+   - Primary ("radio"): receiver name, status, session-limit countdown,
+     messages, large frequency readout with step controls, mode, S-meter,
+     recording, volume and audio route.
+   - Secondary ("controls"): Quick Tune grid (wider buttons), connection
+     (address, favorites, passwords, Connect), compact DSP toggles with a
+     button for the full DSP sheet.
+
+Not built (from the earlier plan): a tab layout on the cover screen, a tuning
+wheel, digit dragging, and hinge-driven "desk radio" layouts.
 
 ### Tuning interaction (all layouts)
 

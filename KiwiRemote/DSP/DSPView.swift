@@ -96,14 +96,7 @@ struct DSPView: View {
     // MARK: Bindings
 
     private func binding<Value>(_ keyPath: WritableKeyPath<DSPSettings, Value>) -> Binding<Value> {
-        Binding(
-            get: { radio.dsp[keyPath: keyPath] },
-            set: { newValue in
-                var dsp = radio.dsp
-                dsp[keyPath: keyPath] = newValue
-                radio.updateDSP(dsp)
-            }
-        )
+        radio.dspBinding(keyPath)
     }
 
     /// Low edge; pushes the high edge up to keep low ≤ high − 100 Hz.

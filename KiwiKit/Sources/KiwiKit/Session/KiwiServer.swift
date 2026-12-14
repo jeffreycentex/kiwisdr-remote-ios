@@ -90,12 +90,25 @@ public struct KiwiServer: Sendable, Equatable, Hashable {
 
     /// The SND URL with an explicit path timestamp.
     public func url(pathTimestamp: UInt32) -> URL? {
+        url(pathTimestamp: pathTimestamp, stream: .sound)
+    }
+
+    /// The URL of `stream` for a connection attempt made at `timestamp`,
+    /// e.g. `ws://kiwi.example.net:8073/1795700000/W/F` for the waterfall.
+    public func url(timestamp: Date, stream: KiwiStreamKind) -> URL? {
+        url(pathTimestamp: Self.urlTimestamp(for: timestamp), stream: stream)
+    }
+
+    /// The URL of `stream` with an explicit path timestamp (spec §1.2,
+    /// §14.1). Use the same timestamp for the SND and W/F sockets of one
+    /// session if convenient; the server does not require it (§14.8).
+    public func url(pathTimestamp: UInt32, stream: KiwiStreamKind) -> URL? {
         guard !host.isEmpty, (1...65_535).contains(port) else { return nil }
         let scheme = useTLS ? "wss" : "ws"
         let hostPart = host.contains(":") ? "[\(host)]" : host
         let isDefaultPort = (useTLS && port == 443) || (!useTLS && port == 80)
         let portPart = isDefaultPort ? "" : ":\(port)"
-        return URL(string: "\(scheme)://\(hostPart)\(portPart)/\(pathTimestamp)/SND")
+        return URL(string: "\(scheme)://\(hostPart)\(portPart)/\(pathTimestamp)/\(stream.rawValue)")
     }
 
     static func stripBrackets(_ host: String) -> String {
@@ -104,6 +117,14 @@ public struct KiwiServer: Sendable, Equatable, Hashable {
         }
         return host
     }
+}
+
+/// The stream a WebSocket carries; selects the last URL path component.
+public enum KiwiStreamKind: String, Sendable, Equatable, Hashable {
+    /// Audio (`SND`).
+    case sound = "SND"
+    /// Waterfall (`W/F`, slash included; spec §14.1).
+    case waterfall = "W/F"
 }
 
 extension KiwiServer: CustomStringConvertible, CustomDebugStringConvertible {

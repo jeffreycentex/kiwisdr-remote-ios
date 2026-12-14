@@ -58,6 +58,11 @@ public actor KiwiSession {
     /// connection starts streaming. Use it (not `MSG is_local`, which a
     /// reverse proxy distorts, spec §13) for the local-receiver exemption.
     public private(set) var remoteAddress: String?
+    /// The `<timestamp>` path component of the current (or last) connection
+    /// attempt's URL; nil before the first attempt. Pass it to
+    /// `WaterfallSession(timestamp:)` to open the waterfall with the same
+    /// timestamp (optional, spec §14.8).
+    public private(set) var urlTimestamp: UInt32?
 
     // Run state.
     private var activeServer: KiwiServer
@@ -317,7 +322,9 @@ public actor KiwiSession {
         setState(.connecting)
 
         let target = activeServer
-        guard let url = target.url(timestamp: clock.now()) else {
+        let pathTimestamp = KiwiServer.urlTimestamp(for: clock.now())
+        urlTimestamp = pathTimestamp
+        guard let url = target.url(pathTimestamp: pathTimestamp) else {
             return .fatal(.invalidParameter("Invalid receiver address"))
         }
         let transport = makeTransport(target)
