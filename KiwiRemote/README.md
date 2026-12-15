@@ -83,13 +83,57 @@ S-meter, frequency math, playback buffer policy) packages from this repo.
 
 - **iPhone Duo inner display:** when the window is regular width and regular
   height, the Listen screen becomes an `ArrangementView` split. The radio
-  pane has the status, a larger frequency readout, mode, S-meter, recording
-  and volume. The controls pane has Quick Tune (wider buttons), the connection
-  fields and one-tap DSP toggles ("All settings" opens the DSP sheet). Each
-  pane scrolls on its own. The split follows portrait/landscape and the
+  pane has the waterfall (Phase 5), a larger frequency readout, mode,
+  S-meter, recording and volume. The controls pane has the connection box
+  (status, Connect, and a gear for the address, favorites and passwords),
+  Quick Tune (wider buttons) and one-tap DSP toggles ("All settings" opens
+  the DSP sheet). Each pane scrolls only when its content is taller than the
+  pane. The split follows portrait/landscape and the
   half-folded posture by itself; the app doesn't use hinge updates for
   layout.
-- **Cover screen and other iPhones:** unchanged single column.
+- **Cover screen and other iPhones:** single column.
+
+## What Phase 5 adds
+
+- **Waterfall** from the Kiwi's waterfall stream (`WaterfallSession`, its own
+  WebSocket next to the audio). It starts when audio is streaming, pauses
+  while audio reconnects, keeps its view across the periodic reset, and
+  never affects audio if it fails (it retries every 10 s).
+- **Where:** on by default at the top of the split layout's radio pane; off
+  by default at the bottom of the single column (a "Waterfall" bar with a
+  Show button). Each placement has its own switch (⋯ › Hide waterfall).
+- **Use:** tap to tune (snapped to the tuning step, with a haptic tick),
+  −/+ to zoom one level around the tuned frequency, drag sideways to pan.
+  Opens zoomed out to the band you're tuned to (all of 40 m at 7.074 MHz);
+  ⋯ › Show whole band returns there. Zoom stops at the receiver's limit
+  (11 in "Full 8 channel" mode).
+- **⋯ menu:** cellular on/off (on by default; speed is capped on cellular),
+  speed, automatic or manual levels (floor and ceiling sliders in a
+  popover).
+
+## iPad and Mac
+
+- **iPad:** the app runs on iPhone and iPad (`TARGETED_DEVICE_FAMILY` 1,2).
+  A full-screen iPad window gets the same split layout as the iPhone Duo's
+  inner display (`ArrangementView` works on any iOS / iPadOS 27.1 device);
+  narrow windows (Split View, Slide Over, small Stage Manager windows) get
+  the single column. All four orientations are supported. Live Activities
+  aren't shown on iPad; the app skips them.
+- **Mac:** Apple silicon Macs run the iPad app ("Designed for iPad",
+  `SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD`). In Xcode, pick **My Mac
+  (Designed for iPad)** as the run destination. Leave Mac availability on in
+  App Store Connect (Pricing and Availability). The Mac uses the iPad
+  screenshots.
+
+## Screenshot mode (Debug builds only)
+
+`TOOLS/screenshots.sh` takes the App Store screenshots (see the main
+README). It launches the app with `-KiwiScreenshots YES`, which uses separate
+settings, connects to a live Kiwi at launch (default `10.0.99.161:8073`,
+7074 kHz USB), adds three sample recordings and opens one screen
+(`-KiwiScreenshotScreen finder|dsp|quicktune|recordings|connection`). To try
+it from Xcode, add the arguments under the scheme's Run › Arguments. None of
+it is compiled into Release builds.
 
 ### Testing with the iPhone Duo simulator
 
@@ -103,7 +147,7 @@ S-meter, frequency math, playback buffer policy) packages from this repo.
      tappable sits on the crease and both panes still scroll.
    - **Closed (cover screen):** the single-column layout.
 3. Xcode previews: `ListenView` has a "Compact" and a "Regular (Duo inner
-   display)" preview.
+   display)" preview. The regular preview is also what iPad and Mac show.
 
 ## Known limitations
 

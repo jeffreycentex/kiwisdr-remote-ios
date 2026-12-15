@@ -77,7 +77,7 @@ struct DSPView: View {
                 hzSlider("Width", value: binding(\.notchWidthHz), range: 10...1_000, step: 10)
             }
         } header: {
-            Text("This iPhone")
+            Text("This device")
         } footer: {
             Text("Applied to playback only. Recordings are not filtered.")
         }

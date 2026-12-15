@@ -119,13 +119,18 @@ wheel, digit dragging, and hinge-driven "desk radio" layouts.
 3. **Recording:** WAV/M4A, Files app, background audio, Now Playing, Live Activity.
 4. **iPhone Duo:** split and half-folded layouts, vertical toolbars,
    Duo simulator testing.
-5. **Optional:** waterfall strip on the inner screen from the Kiwi waterfall stream.
+5. **Waterfall:** from the Kiwi waterfall stream; on by default in the split
+   layout, optional in the single column.
+6. **iPad and Mac:** iPad uses the split layout; Apple silicon Macs run the
+   iPad app ("Designed for iPad"). App Store screenshots from
+   `TOOLS/screenshots.sh`.
 
-## Open questions
+## Decisions (formerly open questions)
 
-- License for this repo.
-- Whether to port `kiwiclient` code or reimplement the protocol from its behavior.
-- App Store or personal/TestFlight distribution.
+- License: MIT (`LICENSE`).
+- Protocol: reimplemented clean-room from observed behavior
+  (`docs/protocol/KIWI_PROTOCOL.md`), not ported from `kiwiclient`.
+- Distribution: App Store, iPhone + iPad, with Mac via "Designed for iPad".
 
 ## References
 

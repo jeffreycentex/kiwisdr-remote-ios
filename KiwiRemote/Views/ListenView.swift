@@ -21,6 +21,7 @@ struct ListenView: View {
     @State private var receiverList = ReceiverListService()
     @State private var showsFinder = false
     @State private var showsDSP = false
+    @State private var showsRecordings = false
     /// Owned here, not by QuickTuneGrid, so folding / unfolding (which swaps
     /// layouts and rebuilds the grid) doesn't dismiss the editor.
     @State private var showsQuickTuneEditor = false
@@ -46,8 +47,8 @@ struct ListenView: View {
                         }
                     }
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        NavigationLink {
-                            RecordingsView(activeRecording: radio.recordingURL)
+                        Button {
+                            showsRecordings = true
                         } label: {
                             Label("Recordings", systemImage: "list.bullet.rectangle")
                         }
@@ -57,6 +58,9 @@ struct ListenView: View {
                             Label("DSP and filters", systemImage: "slider.horizontal.3")
                         }
                     }
+                }
+                .navigationDestination(isPresented: $showsRecordings) {
+                    RecordingsView(activeRecording: radio.recordingURL)
                 }
                 .sheet(isPresented: $showsFinder) {
                     FinderView(service: receiverList)
@@ -73,7 +77,27 @@ struct ListenView: View {
                         .presentationDetents([.medium, .large])
                 }
         }
+        #if DEBUG
+        .task { await openScreenshotScreen() }
+        #endif
     }
+
+    #if DEBUG
+    /// Screenshot mode: open the requested screen once the radio has had a
+    /// moment to connect (see ScreenshotMode).
+    private func openScreenshotScreen() async {
+        guard ScreenshotMode.isEnabled else { return }
+        try? await Task.sleep(for: .seconds(2))
+        switch ScreenshotMode.screen {
+        case "finder": showsFinder = true
+        case "dsp": showsDSP = true
+        case "quicktune": showsQuickTuneEditor = true
+        case "recordings": showsRecordings = true
+        case "connection": showsConnectionSettings = usesSplitLayout
+        default: break
+        }
+    }
+    #endif
 
     /// No wrapping container: the ArrangementView must be the stack's root
     /// content, so the branch is chosen with a plain view-builder `if`.

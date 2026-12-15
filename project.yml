@@ -40,7 +40,11 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.jeffreyrandow.KiwiRemote
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: complete
-        TARGETED_DEVICE_FAMILY: "1"
+        # iPhone and iPad. iPad (and a regular-size window) gets the same
+        # ArrangementView split layout as the iPhone Duo's inner display.
+        TARGETED_DEVICE_FAMILY: "1,2"
+        # Apple silicon Macs run the iPad app ("Designed for iPad").
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "YES"
         CODE_SIGN_STYLE: Automatic
         # Your Apple team ID (Xcode > Settings > Accounts, or the 10-character
         # ID shown under Signing & Capabilities), e.g. "ABCDE12345". Set it
@@ -79,10 +83,17 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # iPad needs all four for Split View, Slide Over and Stage Manager.
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
 
-  # Live Activity (Lock Screen and Dynamic Island). WidgetKit, SwiftUI and
+  # Live Activity (Lock Screen and Dynamic Island; iPhone only, the app
+  # skips it where Live Activities aren't available). WidgetKit, SwiftUI and
   # ActivityKit are linked automatically through Swift's `import`s.
   KiwiRemoteWidgets:
     type: app-extension
@@ -98,7 +109,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.jeffreyrandow.KiwiRemote.Widgets
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: complete
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"  # must match the app
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: "" # same team ID as the app target above
         GENERATE_INFOPLIST_FILE: "NO"
@@ -112,3 +123,15 @@ targets:
         CFBundleVersion: "1"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+# Shared scheme, so `xcodebuild -scheme KiwiRemote` works from the command
+# line (TOOLS/screenshots.sh) without opening Xcode first.
+schemes:
+  KiwiRemote:
+    build:
+      targets:
+        KiwiRemote: all
+    run:
+      config: Debug
+    archive:
+      config: Release

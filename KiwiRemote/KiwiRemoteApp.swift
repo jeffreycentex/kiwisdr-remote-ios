@@ -2,7 +2,15 @@ import SwiftUI
 
 @main
 struct KiwiRemoteApp: App {
-    @State private var radio = RadioController()
+    @State private var radio: RadioController = {
+        #if DEBUG
+        // Screenshot mode (TOOLS/screenshots.sh); Debug builds only.
+        if ScreenshotMode.isEnabled {
+            return ScreenshotMode.makeController()
+        }
+        #endif
+        return RadioController()
+    }()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
