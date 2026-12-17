@@ -47,6 +47,7 @@ final class RadioController {
             settings.address = newValue
             settings.receiverName = nil
             listRange = nil
+            refreshCredentialState(for: newValue)
             saveSettings()
             refreshSystemUI()
         }
@@ -94,20 +95,27 @@ final class RadioController {
         set { setVolume(newValue) }
     }
 
-    // MARK: Credentials (Keychain, saved on every change; empty deletes)
+    // MARK: Credentials (per-host Keychain; committed on submit / focus loss / connect)
 
-    var password: String {
-        didSet { Keychain.set(password, for: Keychain.Account.password) }
-    }
-    var exemptionPassword: String {
-        didSet { Keychain.set(exemptionPassword, for: Keychain.Account.exemptionPassword) }
-    }
+    /// Uncommitted receiver password typed for the current address's host.
+    var passwordDraft = ""
+    /// Uncommitted time-limit exemption password typed for the current address's host.
+    var exemptionPasswordDraft = ""
+    /// Normalized host the saved-password flags belong to.
+    private(set) var credentialsHost: String?
+    /// True when a receiver password is saved in Keychain for `credentialsHost`.
+    private(set) var hasSavedPassword = false
+    /// True when a time-limit exemption password is saved in Keychain for `credentialsHost`.
+    private(set) var hasSavedExemptionPassword = false
 
     // MARK: Published state
 
     private(set) var status: RadioStatus = .idle
     private(set) var statusText = "Not connected"
     private(set) var lastError: String?
+    /// A persistent informational message (not an error, e.g. session limit),
+    /// cleared on the next connect or disconnect.
+    private(set) var statusInfo: String?
     /// A short informational message (not an error), cleared after a few seconds.
     private(set) var notice: String?
     /// True while connect()/disconnect() is running (debounces the button).
@@ -219,8 +227,13 @@ final class RadioController {
             defaults.removeObject(forKey: Self.legacyVolumeKey)
         }
         self.settings = loaded
-        self.password = Keychain.get(Keychain.Account.password) ?? ""
-        self.exemptionPassword = Keychain.get(Keychain.Account.exemptionPassword) ?? ""
+        let initialHost = Self.credentialHost(for: loaded.address)
+        Self.migrateLegacyCredentials(to: initialHost)
+        self.credentialsHost = initialHost
+        if let initialHost {
+            self.hasSavedPassword = Keychain.get(Keychain.Account.password(forHost: initialHost)) != nil
+            self.hasSavedExemptionPassword = Keychain.get(Keychain.Account.exemptionPassword(forHost: initialHost)) != nil
+        }
         audio.setVolume(Float(min(max(loaded.volume, 0), 1)))
         audio.setFilters(loaded.dsp)
         setUpPhase3()
@@ -259,8 +272,8 @@ final class RadioController {
             onNext: { [weak self] in self?.selectAdjacentPreset(+1) },
             onPrevious: { [weak self] in self?.selectAdjacentPreset(-1) }
         )
-        // Finish the file if iOS terminates the app while recording (an M4A
-        // is unplayable without this). Delivered on the main queue.
+        // Finish the file if iOS terminates the app while recording (flushes
+        // the final M4A fragment / updates the WAV header). Delivered on main.
         terminationObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.willTerminateNotification,
             object: nil,
@@ -284,21 +297,26 @@ final class RadioController {
         }
     }
 
-    /// Connects with the stored address, passwords, frequency, mode and DSP.
+    /// Connects with the stored address, per-host passwords, frequency, mode and DSP.
     /// Stops any existing session (or pending periodic reset) first.
     func connect() async {
         guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
 
+        commitCredentials()
         await stopEverything()
         lastError = nil
+        statusInfo = nil
 
         let trimmedAddress = settings.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = Self.credentialHost(for: trimmedAddress)
+        let storedPassword = host.flatMap { Keychain.get(Keychain.Account.password(forHost: $0)) }
+        let storedExemption = host.flatMap { Keychain.get(Keychain.Account.exemptionPassword(forHost: $0)) }
         guard let server = KiwiServer(
             address: trimmedAddress,
-            password: password.isEmpty ? nil : password,
-            exemptionPassword: exemptionPassword.isEmpty ? nil : exemptionPassword,
+            password: storedPassword,
+            exemptionPassword: storedExemption,
             identityName: settings.identityName
         ) else {
             fail(trimmedAddress.isEmpty
@@ -333,6 +351,7 @@ final class RadioController {
             // E.g. a 2 m transverter Kiwi: start inside its range.
             settings.frequencyKHz = receiver.frequencyRange.clamp(settings.frequencyKHz)
         }
+        refreshCredentialState(for: settings.address)
         saveSettings()
         refreshSystemUI()
         await connect()
@@ -343,9 +362,86 @@ final class RadioController {
         settings.address = favorite.address
         settings.receiverName = favorite.name
         listRange = nil
+        refreshCredentialState(for: settings.address)
         saveSettings()
         refreshSystemUI()
         await connect()
+    }
+
+    /// Saves any non-empty draft passwords to the Keychain for the current
+    /// address's host. Empty drafts leave existing Keychain entries untouched.
+    func commitCredentials() {
+        guard let host = Self.credentialHost(for: settings.address) else { return }
+        credentialsHost = host
+        if !passwordDraft.isEmpty {
+            if Keychain.set(passwordDraft, for: Keychain.Account.password(forHost: host)) {
+                hasSavedPassword = true
+            }
+            passwordDraft = ""
+        }
+        if !exemptionPasswordDraft.isEmpty {
+            if Keychain.set(exemptionPasswordDraft, for: Keychain.Account.exemptionPassword(forHost: host)) {
+                hasSavedExemptionPassword = true
+            }
+            exemptionPasswordDraft = ""
+        }
+    }
+
+    /// Deletes the saved receiver password for the current address's host.
+    func clearPassword() {
+        passwordDraft = ""
+        if let host = Self.credentialHost(for: settings.address) {
+            Keychain.delete(Keychain.Account.password(forHost: host))
+        }
+        hasSavedPassword = false
+    }
+
+    /// Deletes the saved time-limit exemption password for the current address's host.
+    func clearExemptionPassword() {
+        exemptionPasswordDraft = ""
+        if let host = Self.credentialHost(for: settings.address) {
+            Keychain.delete(Keychain.Account.exemptionPassword(forHost: host))
+        }
+        hasSavedExemptionPassword = false
+    }
+
+    private func refreshCredentialState(for address: String) {
+        let host = Self.credentialHost(for: address)
+        if host != credentialsHost {
+            credentialsHost = host
+            passwordDraft = ""
+            exemptionPasswordDraft = ""
+        }
+        if let host {
+            hasSavedPassword = Keychain.get(Keychain.Account.password(forHost: host)) != nil
+            hasSavedExemptionPassword = Keychain.get(Keychain.Account.exemptionPassword(forHost: host)) != nil
+        } else {
+            hasSavedPassword = false
+            hasSavedExemptionPassword = false
+        }
+    }
+
+    private static func credentialHost(for address: String) -> String? {
+        guard let parsed = KiwiAddress.parse(address) else { return nil }
+        return KiwiEndpoint(host: parsed.host, port: parsed.port, useTLS: parsed.useTLS).normalizedHost
+    }
+
+    /// One-time migration from legacy global Keychain keys to per-host keys.
+    private static func migrateLegacyCredentials(to host: String?) {
+        if let legacy = Keychain.get(Keychain.Account.legacyPassword) {
+            if let host, !legacy.isEmpty,
+               Keychain.get(Keychain.Account.password(forHost: host)) == nil {
+                Keychain.set(legacy, for: Keychain.Account.password(forHost: host))
+            }
+            Keychain.delete(Keychain.Account.legacyPassword)
+        }
+        if let legacy = Keychain.get(Keychain.Account.legacyExemptionPassword) {
+            if let host, !legacy.isEmpty,
+               Keychain.get(Keychain.Account.exemptionPassword(forHost: host)) == nil {
+                Keychain.set(legacy, for: Keychain.Account.exemptionPassword(forHost: host))
+            }
+            Keychain.delete(Keychain.Account.legacyExemptionPassword)
+        }
     }
 
     /// Stops the session, audio and any pending periodic reset.
@@ -355,6 +451,7 @@ final class RadioController {
         defer { isBusy = false }
         await stopEverything()
         lastError = nil
+        statusInfo = nil
         setStatus(.idle, text: "Not connected")
     }
 
@@ -596,6 +693,7 @@ final class RadioController {
             setStatus(.connecting, text: "Logging in…")
         case .streaming:
             lastError = nil
+            statusInfo = nil
             setStatus(.streaming, text: "Connected")
             limitState?.markConnected(at: Date())
             if !liveActivity.isActive {
@@ -707,12 +805,15 @@ final class RadioController {
             ? "Session limit reached (\(minutes) min)."
             : "Session limit reached (\(minutes) min without a password)."
         await stopEverything()
-        lastError = reason
+        statusInfo = reason
         setStatus(.idle, text: "Not connected")
     }
 
     private var settingsHasPassword: Bool {
-        currentServer?.hasPassword ?? (!password.isEmpty || !exemptionPassword.isEmpty)
+        currentServer?.hasPassword ?? (
+            hasSavedPassword || hasSavedExemptionPassword
+            || !passwordDraft.isEmpty || !exemptionPasswordDraft.isEmpty
+        )
     }
 
     /// Disconnect, wait `pause`, reconnect to the same server. The limit
@@ -970,7 +1071,7 @@ final class RadioController {
         refreshSystemUI()
     }
 
-    /// Finishes the file (synchronous; an M4A is only playable after this).
+    /// Finishes the file (synchronous; flushes the final fragment / header).
     func stopRecording() {
         guard isRecording else { return }
         recorder?.stop()

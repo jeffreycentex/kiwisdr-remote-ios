@@ -3,16 +3,25 @@ import Security
 
 /// Minimal generic-password Keychain wrapper for the receiver passwords.
 ///
-/// Items are stored under service `org.jeffreyrandow.KiwiRemote`, one account
-/// per field, readable after the first unlock (so a reconnect while the phone
-/// is locked during background playback still works). Passwords never go to
-/// UserDefaults.
+/// Items are stored under service `org.jeffreyrandow.KiwiRemote`, scoped per
+/// normalized host (`password@<host>`, `exemptionPassword@<host>`), readable
+/// after the first unlock (so a reconnect while the phone is locked during
+/// background playback still works). Passwords never go to UserDefaults.
 enum Keychain {
     static let service = "org.jeffreyrandow.KiwiRemote"
 
     enum Account {
-        static let password = "password"
-        static let exemptionPassword = "exemptionPassword"
+        /// Legacy global keys from before per-host scoping (migrated on launch).
+        static let legacyPassword = "password"
+        static let legacyExemptionPassword = "exemptionPassword"
+
+        static func password(forHost host: String) -> String {
+            "password@\(host)"
+        }
+
+        static func exemptionPassword(forHost host: String) -> String {
+            "exemptionPassword@\(host)"
+        }
     }
 
     private static func baseQuery(account: String) -> [String: Any] {

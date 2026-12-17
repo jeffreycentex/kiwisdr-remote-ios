@@ -38,6 +38,7 @@ struct FinderView: View {
     @State private var originError: String?
     @State private var mapPosition: MapCameraPosition = .automatic
     @State private var mapSelection: String?
+    @State private var pendingFavorite: FavoriteReceiver?
 
     // MARK: Query
 
@@ -129,6 +130,25 @@ struct FinderView: View {
                     selected = nil
                     dismiss()
                 }
+            }
+            .alert(
+                "Stop recording and switch?",
+                isPresented: Binding(
+                    get: { pendingFavorite != nil },
+                    set: { if !$0 { pendingFavorite = nil } }
+                ),
+                presenting: pendingFavorite
+            ) { favorite in
+                Button("Switch") {
+                    pendingFavorite = nil
+                    Task { await radio.connect(favorite: favorite) }
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {
+                    pendingFavorite = nil
+                }
+            } message: { favorite in
+                Text("Your current recording will be saved before connecting to \(favorite.name).")
             }
         }
     }
@@ -256,8 +276,12 @@ struct FinderView: View {
         Section {
             ForEach(radio.favorites) { favorite in
                 Button {
-                    Task { await radio.connect(favorite: favorite) }
-                    dismiss()
+                    if radio.isRecording {
+                        pendingFavorite = favorite
+                    } else {
+                        Task { await radio.connect(favorite: favorite) }
+                        dismiss()
+                    }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(favorite.name)

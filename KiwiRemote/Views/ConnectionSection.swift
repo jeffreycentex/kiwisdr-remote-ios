@@ -1,3 +1,4 @@
+import KiwiRemoteCore
 import SwiftUI
 
 /// Address, passwords, compression, Connect/Disconnect and the status line.
@@ -11,6 +12,12 @@ struct ConnectionSection: View {
 
     @Environment(RadioController.self) private var radio
     @State private var showsPasswords = false
+    @FocusState private var focusedPasswordField: PasswordField?
+
+    private enum PasswordField: Hashable {
+        case receiver
+        case exemption
+    }
 
     var body: some View {
         @Bindable var bindable = radio
@@ -34,14 +41,63 @@ struct ConnectionSection: View {
             }
 
             DisclosureGroup("Passwords", isExpanded: $showsPasswords) {
-                VStack(spacing: 8) {
-                    SecureField("Receiver password", text: $bindable.password)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        SecureField(
+                            radio.hasSavedPassword ? "Receiver password (saved)" : "Receiver password",
+                            text: $bindable.passwordDraft
+                        )
                         .textContentType(.password)
-                    SecureField("Time-limit exemption password", text: $bindable.exemptionPassword)
+                        .submitLabel(.done)
+                        .focused($focusedPasswordField, equals: .receiver)
+                        .onSubmit { radio.commitCredentials() }
+                        if radio.hasSavedPassword || !radio.passwordDraft.isEmpty {
+                            Button("Clear", role: .destructive) {
+                                radio.clearPassword()
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.footnote)
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        SecureField(
+                            radio.hasSavedExemptionPassword
+                                ? "Exemption password (saved)"
+                                : "Time-limit exemption password",
+                            text: $bindable.exemptionPasswordDraft
+                        )
                         .textContentType(.password)
+                        .submitLabel(.done)
+                        .focused($focusedPasswordField, equals: .exemption)
+                        .onSubmit { radio.commitCredentials() }
+                        if radio.hasSavedExemptionPassword || !radio.exemptionPasswordDraft.isEmpty {
+                            Button("Clear", role: .destructive) {
+                                radio.clearExemptionPassword()
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.footnote)
+                        }
+                    }
+                    if let host = radio.credentialsHost {
+                        Text("Saved for \(host) only. Leave blank to keep a saved password.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Enter a receiver address first to save passwords for that host.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .textFieldStyle(.roundedBorder)
                 .padding(.top, 8)
+                .onChange(of: focusedPasswordField) { oldValue, newValue in
+                    if oldValue != nil, newValue != oldValue {
+                        radio.commitCredentials()
+                    }
+                }
+                .onDisappear {
+                    radio.commitCredentials()
+                }
             }
             .disabled(locked)
 
@@ -166,13 +222,19 @@ private struct StatusSummary: View {
     }
 }
 
-/// The transient notice and the last error.
+/// The transient notice, persistent status info, and the last error.
 private struct ConnectionMessages: View {
     @Environment(RadioController.self) private var radio
 
     var body: some View {
         if let notice = radio.notice {
             Label(notice, systemImage: "info.circle")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if let info = radio.statusInfo {
+            Label(info, systemImage: "info.circle")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -224,6 +286,7 @@ private struct StatusLine: View {
 /// current address, or remove the current one.
 private struct FavoritesMenu: View {
     @Environment(RadioController.self) private var radio
+    @State private var pendingFavorite: FavoriteReceiver?
 
     var body: some View {
         let currentID = radio.currentAddressFavoriteID
@@ -239,7 +302,11 @@ private struct FavoritesMenu: View {
                 Section("Favorites") {
                     ForEach(radio.favorites) { favorite in
                         Button {
-                            Task { await radio.connect(favorite: favorite) }
+                            if radio.isRecording {
+                                pendingFavorite = favorite
+                            } else {
+                                Task { await radio.connect(favorite: favorite) }
+                            }
                         } label: {
                             Text(favorite.name)
                             Text(favorite.address)
@@ -273,5 +340,23 @@ private struct FavoritesMenu: View {
         }
         .disabled(radio.isBusy)
         .accessibilityLabel("Favorites")
+        .alert(
+            "Stop recording and switch?",
+            isPresented: Binding(
+                get: { pendingFavorite != nil },
+                set: { if !$0 { pendingFavorite = nil } }
+            ),
+            presenting: pendingFavorite
+        ) { favorite in
+            Button("Switch") {
+                pendingFavorite = nil
+                Task { await radio.connect(favorite: favorite) }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingFavorite = nil
+            }
+        } message: { favorite in
+            Text("Your current recording will be saved before connecting to \(favorite.name).")
+        }
     }
 }

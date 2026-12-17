@@ -85,7 +85,10 @@ public final class URLSessionKiwiTransport: KiwiTransport, @unchecked Sendable {
             box.task.cancel(with: .goingAway, reason: nil)
         }
 
-        let address = KiwiHostResolver.firstNumericAddress(for: delegate.finalHost)
+        let host = delegate.finalHost
+        let address = await Task.detached(priority: .utility) {
+            KiwiHostResolver.firstNumericAddress(for: host)
+        }.value
         lock.withLock {
             self.resolvedAddress = address
         }

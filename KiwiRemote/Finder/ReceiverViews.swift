@@ -101,6 +101,7 @@ struct ReceiverDetailView: View {
 
     @Environment(RadioController.self) private var radio
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmsSwitch = false
 
     var body: some View {
         let receiver = ranked.receiver
@@ -159,8 +160,12 @@ struct ReceiverDetailView: View {
 
                 Section {
                     Button {
-                        Task { await radio.connect(to: receiver) }
-                        onConnect() // closes the Finder (and this sheet with it)
+                        if radio.isRecording {
+                            confirmsSwitch = true
+                        } else {
+                            Task { await radio.connect(to: receiver) }
+                            onConnect() // closes the Finder (and this sheet with it)
+                        }
                     } label: {
                         Label("Connect", systemImage: "play.fill")
                     }
@@ -182,6 +187,15 @@ struct ReceiverDetailView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .alert("Stop recording and switch?", isPresented: $confirmsSwitch) {
+                Button("Switch") {
+                    Task { await radio.connect(to: receiver) }
+                    onConnect()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your current recording will be saved before connecting to \(receiver.name).")
             }
         }
     }

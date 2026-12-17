@@ -1,4 +1,5 @@
-import AVFAudio
+import AVFoundation
+import CoreMedia
 import Foundation
 import KiwiKit
 import KiwiRemoteCore
@@ -30,19 +31,20 @@ import KiwiRemoteCore
 /// - **WAV:** linear PCM, 16-bit, mono, at `Int(sampleRate.rounded())` Hz
 ///   (e.g. 11999 or 12001). Samples are written exactly as received, so the
 ///   file is the receiver's audio, bit for bit (after Int16 → Float → Int16).
-/// - **M4A:** AAC-LC, mono. The AAC encoder only accepts the MPEG-4 sampling
-///   rates (8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000).
-///   A Kiwi's actual rate (e.g. 11998.987 or 12001.135 Hz) is within 0.2 % of
-///   12000, so the file is written at 12000 Hz with the samples as received:
-///   the 0.01 % speed difference is inaudible and no resampler artefacts are
-///   added. If the input rate is not within 0.2 % of a standard rate (e.g. a
-///   20250 Hz wideband Kiwi), an `AVAudioConverter` resamples to the next
-///   higher standard rate. If the encoder refuses the chosen rate, the next
-///   higher rates are tried (16000, 22050, 24000, 44100, 48000), with the
-///   converter; if all fail, `start` throws.
-///   An M4A is only playable after `stop()`: if the app is killed while
-///   recording, the M4A is lost (no `moov` atom); a WAV keeps its audio but
-///   may carry a wrong length in its header.
+/// - **M4A:** AAC-LC, mono, written via `AVAssetWriter` with
+///   `movieFragmentInterval` (fragmented MP4 / fMP4 every 10 s). The AAC
+///   encoder only accepts the MPEG-4 sampling rates (8000, 11025, 12000,
+///   16000, 22050, 24000, 32000, 44100, 48000). A Kiwi's actual rate (e.g.
+///   11998.987 or 12001.135 Hz) is within 0.2 % of 12000, so the file is
+///   written at 12000 Hz with the samples as received: the 0.01 % speed
+///   difference is inaudible and no resampler artefacts are added. If the
+///   input rate is not within 0.2 % of a standard rate (e.g. a 20250 Hz
+///   wideband Kiwi), an `AVAudioConverter` resamples to the next higher
+///   standard rate. If the encoder refuses the chosen rate, the next higher
+///   rates are tried (16000, 22050, 24000, 44100, 48000), with the converter;
+///   if all fail, `start` throws.
+///   Because fragments are flushed periodically, an M4A remains playable up to
+///   the last completed fragment even if iOS kills the app while recording.
 final class Recorder: @unchecked Sendable {
 
     // MARK: Any-thread state (lock-protected)
@@ -268,17 +270,25 @@ private final class RecorderStatus: @unchecked Sendable {
 
 // MARK: - One open file (queue-confined)
 
-/// The open file plus, for M4A at a non-standard rate, a resampler. Only
-/// used on the recorder's queue.
+/// The open file (WAV via `AVAudioFile`, or fragmented M4A via `AVAssetWriter`)
+/// plus, for M4A at a non-standard rate, a resampler. Only used on the
+/// recorder's queue.
 private final class RecordingSession {
+    private enum Sink {
+        case wav(AVAudioFile)
+        case m4a(FragmentedM4AWriter)
+    }
+
     let url: URL
     /// Rate of the samples we are fed, as an integer (e.g. 11999).
     let inputRate: Double
 
-    private var file: AVAudioFile?
+    private var sink: Sink?
     /// Float32 mono, non-interleaved, at `inputRate`.
     private let inputFormat: AVAudioFormat
-    /// nil when the samples go straight into the file.
+    /// Float32 mono, non-interleaved, at the output file's sample rate.
+    private let outputFormat: AVAudioFormat
+    /// nil when the samples go straight into the sink.
     private let converter: AVAudioConverter?
 
     /// Standard AAC (MPEG-4) sampling rates, ascending.
@@ -288,11 +298,12 @@ private final class RecordingSession {
     static let directTolerance = 0.002
 
     private init(url: URL, inputRate: Double, inputFormat: AVAudioFormat,
-                 file: AVAudioFile, converter: AVAudioConverter?) {
+                 outputFormat: AVAudioFormat, sink: Sink, converter: AVAudioConverter?) {
         self.url = url
         self.inputRate = inputRate
         self.inputFormat = inputFormat
-        self.file = file
+        self.outputFormat = outputFormat
+        self.sink = sink
         self.converter = converter
     }
 
@@ -321,7 +332,7 @@ private final class RecordingSession {
             interleaved: false
         )
         return RecordingSession(url: url, inputRate: rate, inputFormat: inputFormat,
-                                file: file, converter: nil)
+                                outputFormat: file.processingFormat, sink: .wav(file), converter: nil)
     }
 
     static func m4a(url: URL, sampleRate: Double) throws -> RecordingSession {
@@ -347,32 +358,22 @@ private final class RecordingSession {
             // A failed attempt may leave an empty file behind.
             try? FileManager.default.removeItem(at: url)
             do {
-                let settings: [String: Any] = [
-                    AVFormatIDKey: kAudioFormatMPEG4AAC,
-                    AVSampleRateKey: fileRate,
-                    AVNumberOfChannelsKey: 1,
-                    // Quality rather than a fixed bit rate: the encoder picks
-                    // a bit rate valid for this sample rate (a fixed one can
-                    // be out of range at 12 kHz and make the encoder fail).
-                    AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-                ]
-                let file = try AVAudioFile(
-                    forWriting: url,
-                    settings: settings,
-                    commonFormat: .pcmFormatFloat32,
-                    interleaved: false
-                )
+                guard let outputFormat = AVAudioFormat(standardFormatWithSampleRate: fileRate, channels: 1) else {
+                    throw RecorderError.unsupportedFormat
+                }
+                let writer = try FragmentedM4AWriter(url: url, format: outputFormat)
                 let direct = abs(fileRate - rate) / rate <= directTolerance
                 var converter: AVAudioConverter?
                 if !direct {
-                    guard let made = AVAudioConverter(from: inputFormat, to: file.processingFormat) else {
+                    guard let made = AVAudioConverter(from: inputFormat, to: outputFormat) else {
+                        writer.cancel()
                         throw RecorderError.conversionFailed("no converter from \(Int(rate)) to \(Int(fileRate)) Hz")
                     }
                     made.sampleRateConverterQuality = AVAudioQuality.high.rawValue
                     converter = made
                 }
                 return RecordingSession(url: url, inputRate: rate, inputFormat: inputFormat,
-                                        file: file, converter: converter)
+                                        outputFormat: outputFormat, sink: .m4a(writer), converter: converter)
             } catch {
                 lastError = error
             }
@@ -384,37 +385,56 @@ private final class RecordingSession {
     // MARK: Writing
 
     func write(_ samples: [Float]) throws {
-        guard let file else { return }
+        guard let sink else { return }
         if let converter {
             guard let input = Self.makeBuffer(samples, format: inputFormat) else {
                 throw RecorderError.unsupportedFormat
             }
-            try convert(input, with: converter, into: file, endOfStream: false)
+            try convert(input, with: converter, into: sink, endOfStream: false)
         } else {
             // Direct: the samples are taken as being at the file's rate.
-            guard let buffer = Self.makeBuffer(samples, format: file.processingFormat) else {
+            guard let buffer = Self.makeBuffer(samples, format: outputFormat) else {
                 throw RecorderError.unsupportedFormat
             }
-            try file.write(from: buffer)
+            try writeBuffer(buffer, to: sink)
         }
     }
 
-    /// Drains the resampler (if any) and closes the file, which writes the
-    /// WAV header sizes / the M4A `moov` atom. Safe to call twice.
+    /// Drains the resampler (if any) and closes the file, finalizing the WAV
+    /// header or the final M4A fragment. Safe to call twice.
     func finish() throws {
-        guard let file else { return }
-        defer {
-            file.close()
-            self.file = nil
-        }
+        guard let sink else { return }
+        self.sink = nil
+        var flushError: (any Error)?
         if let converter {
-            try convert(nil, with: converter, into: file, endOfStream: true)
+            do {
+                try convert(nil, with: converter, into: sink, endOfStream: true)
+            } catch {
+                flushError = error
+            }
+        }
+        switch sink {
+        case .wav(let file):
+            file.close()
+        case .m4a(let writer):
+            try writer.finish()
+        }
+        if let flushError {
+            throw flushError
+        }
+    }
+
+    private func writeBuffer(_ buffer: AVAudioPCMBuffer, to sink: Sink) throws {
+        switch sink {
+        case .wav(let file):
+            try file.write(from: buffer)
+        case .m4a(let writer):
+            try writer.write(buffer)
         }
     }
 
     private func convert(_ input: AVAudioPCMBuffer?, with converter: AVAudioConverter,
-                         into file: AVAudioFile, endOfStream: Bool) throws {
-        let outputFormat = file.processingFormat
+                         into sink: Sink, endOfStream: Bool) throws {
         let ratio = outputFormat.sampleRate / inputFormat.sampleRate
         let inputFrames = Double(input?.frameLength ?? 0)
         // Room for this block plus the converter's internal delay.
@@ -432,7 +452,7 @@ private final class RecordingSession {
                 feed.next(outStatus)
             }
             if output.frameLength > 0 {
-                try file.write(from: output)
+                try writeBuffer(output, to: sink)
             }
             switch result {
             case .haveData:
@@ -463,6 +483,140 @@ private final class RecordingSession {
         }
         buffer.frameLength = AVAudioFrameCount(count)
         return buffer
+    }
+}
+
+/// Writes mono AAC-LC into a fragmented M4A (`movieFragmentInterval = 10 s`),
+/// so completed fragments remain playable on disk if iOS terminates the app.
+/// Queue-confined (only touched on the recorder's serial queue).
+private final class FragmentedM4AWriter {
+    private static let fragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
+
+    private let writer: AVAssetWriter
+    private let input: AVAssetWriterInput
+    private let timescale: CMTimeScale
+    private var framesWritten: Int64 = 0
+
+    init(url: URL, format: AVAudioFormat) throws {
+        let rate = format.sampleRate
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: rate,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: Self.bitRate(forSampleRate: rate),
+        ]
+        let writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
+        writer.movieFragmentInterval = Self.fragmentInterval
+
+        let input = AVAssetWriterInput(
+            mediaType: .audio,
+            outputSettings: settings,
+            sourceFormatHint: format.formatDescription
+        )
+        input.expectsMediaDataInRealTime = true
+        guard writer.canAdd(input) else {
+            throw RecorderError.encoderRejected("asset writer rejected audio input at \(Int(rate)) Hz")
+        }
+        writer.add(input)
+        guard writer.startWriting() else {
+            throw RecorderError.encoderRejected(writer.error?.localizedDescription ?? "couldn't start M4A writer")
+        }
+        writer.startSession(atSourceTime: .zero)
+
+        self.writer = writer
+        self.input = input
+        self.timescale = CMTimeScale(Int32(rate.rounded()))
+    }
+
+    func write(_ buffer: AVAudioPCMBuffer) throws {
+        guard buffer.frameLength > 0 else { return }
+        if writer.status == .failed {
+            throw writer.error ?? RecorderError.encoderRejected("M4A writer failed")
+        }
+        // Wait briefly if a fragment flush momentarily back-pressures the input.
+        var waited = 0
+        while !input.isReadyForMoreMediaData && writer.status == .writing && waited < 25 {
+            Thread.sleep(forTimeInterval: 0.002)
+            waited += 1
+        }
+        guard input.isReadyForMoreMediaData else {
+            if let error = writer.error { throw error }
+            return
+        }
+        let sampleBuffer = try makeSampleBuffer(from: buffer)
+        guard input.append(sampleBuffer) else {
+            throw writer.error ?? RecorderError.encoderRejected("couldn't append audio samples")
+        }
+        framesWritten += Int64(buffer.frameLength)
+    }
+
+    func finish() throws {
+        guard writer.status == .writing else {
+            if writer.status == .failed, let error = writer.error {
+                throw error
+            }
+            return
+        }
+        input.markAsFinished()
+        let semaphore = DispatchSemaphore(value: 0)
+        writer.finishWriting {
+            semaphore.signal()
+        }
+        semaphore.wait()
+        if writer.status == .failed {
+            throw writer.error ?? RecorderError.encoderRejected("couldn't finalize M4A")
+        }
+    }
+
+    func cancel() {
+        writer.cancelWriting()
+    }
+
+    private func makeSampleBuffer(from buffer: AVAudioPCMBuffer) throws -> CMSampleBuffer {
+        var timing = CMSampleTimingInfo(
+            duration: CMTime(value: 1, timescale: timescale),
+            presentationTimeStamp: CMTime(value: framesWritten, timescale: timescale),
+            decodeTimeStamp: .invalid
+        )
+        var sampleBuffer: CMSampleBuffer?
+        let createStatus = CMSampleBufferCreate(
+            allocator: kCFAllocatorDefault,
+            dataBuffer: nil,
+            dataReady: false,
+            makeDataReadyCallback: nil,
+            refcon: nil,
+            formatDescription: buffer.format.formatDescription,
+            sampleCount: CMItemCount(buffer.frameLength),
+            sampleTimingEntryCount: 1,
+            sampleTimingArray: &timing,
+            sampleSizeEntryCount: 0,
+            sampleSizeArray: nil,
+            sampleBufferOut: &sampleBuffer
+        )
+        guard createStatus == noErr, let sampleBuffer else {
+            throw RecorderError.conversionFailed("CMSampleBufferCreate status \(createStatus)")
+        }
+        let dataStatus = CMSampleBufferSetDataBufferFromAudioBufferList(
+            sampleBuffer,
+            blockBufferAllocator: kCFAllocatorDefault,
+            blockBufferMemoryAllocator: kCFAllocatorDefault,
+            flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+            bufferList: buffer.audioBufferList
+        )
+        guard dataStatus == noErr else {
+            throw RecorderError.conversionFailed("CMSampleBufferSetDataBufferFromAudioBufferList status \(dataStatus)")
+        }
+        return sampleBuffer
+    }
+
+    /// Valid AAC-LC mono bit rate for Apple's encoder at `rate`.
+    private static func bitRate(forSampleRate rate: Double) -> Int {
+        switch rate {
+        case ..<11_000: return 24_000
+        case ..<16_000: return 32_000
+        case ..<32_000: return 48_000
+        default: return 64_000
+        }
     }
 }
 

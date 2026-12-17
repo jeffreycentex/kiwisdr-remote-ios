@@ -63,9 +63,11 @@ final class WaterfallController {
     @ObservationIgnored private var session: WaterfallSession?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     /// WaterfallSession doesn't retry by itself; while audio keeps
-    /// streaming we try again after a pause.
+    /// streaming we try again with capped exponential backoff.
     @ObservationIgnored private var retryTask: Task<Void, Never>?
-    private static let retryDelay: Duration = .seconds(10)
+    @ObservationIgnored private var retryAttempt = 0
+    private static let initialRetryDelaySeconds = 10
+    private static let maxRetryDelaySeconds = 60
     @ObservationIgnored private var framesTask: Task<Void, Never>?
     @ObservationIgnored private let renderer = WaterfallRenderer()
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
@@ -109,6 +111,7 @@ final class WaterfallController {
         lastServer = server
         self.tunedKHz = tunedKHz
         if isNewServer {
+            retryAttempt = 0
             userMovedView = false
             info = nil
             viewport = WaterfallViewport.defaultView(forKHz: tunedKHz)
@@ -129,6 +132,7 @@ final class WaterfallController {
     ///   band around the tuned frequency.
     func detach(keepView: Bool) {
         server = nil
+        retryAttempt = 0
         stopSession()
         status = .off
         if !keepView {
@@ -321,6 +325,7 @@ final class WaterfallController {
         case .connecting:
             if status != .streaming { status = .waiting }
         case .ready(let info):
+            retryAttempt = 0
             self.info = info
             // Now the real span, offset and zoom limit are known.
             let clamped = viewport.clamped(fullSpanKHz: info.fullSpanKHz,
@@ -344,9 +349,12 @@ final class WaterfallController {
 
     private func scheduleRetry() {
         retryTask?.cancel()
+        let shift = min(retryAttempt, 4)
+        let seconds = min(Self.initialRetryDelaySeconds << shift, Self.maxRetryDelaySeconds)
+        retryAttempt += 1
         retryTask = Task { [weak self] in
             do {
-                try await Task.sleep(for: Self.retryDelay)
+                try await Task.sleep(for: .seconds(seconds))
             } catch {
                 return
             }
