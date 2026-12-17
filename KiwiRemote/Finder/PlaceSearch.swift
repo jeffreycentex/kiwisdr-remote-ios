@@ -47,7 +47,7 @@ final class PlaceSearch {
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PlaceResult, any Error>) in
             search.start { response, error in
                 if let item = response?.mapItems.first {
-                    let coordinate = item.placemark.coordinate
+                    let coordinate = item.location.coordinate
                     let result = PlaceResult(
                         name: item.name ?? query,
                         point: GeoPoint(latitude: coordinate.latitude, longitude: coordinate.longitude)

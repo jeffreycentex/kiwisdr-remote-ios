@@ -493,7 +493,7 @@ private final class FragmentedM4AWriter {
     private static let fragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
 
     private let writer: AVAssetWriter
-    private let input: AVAssetWriterInput
+    private let receiver: AVAssetWriterInput.SampleBufferReceiver
     private let timescale: CMTimeScale
     private var framesWritten: Int64 = 0
 
@@ -513,18 +513,15 @@ private final class FragmentedM4AWriter {
             outputSettings: settings,
             sourceFormatHint: format.formatDescription
         )
-        input.expectsMediaDataInRealTime = true
         guard writer.canAdd(input) else {
             throw RecorderError.encoderRejected("asset writer rejected audio input at \(Int(rate)) Hz")
         }
-        writer.add(input)
-        guard writer.startWriting() else {
-            throw RecorderError.encoderRejected(writer.error?.localizedDescription ?? "couldn't start M4A writer")
-        }
+        let receiver = writer.inputReceiver(for: input)
+        try writer.start()
         writer.startSession(atSourceTime: .zero)
 
         self.writer = writer
-        self.input = input
+        self.receiver = receiver
         self.timescale = CMTimeScale(Int32(rate.rounded()))
     }
 
@@ -533,19 +530,18 @@ private final class FragmentedM4AWriter {
         if writer.status == .failed {
             throw writer.error ?? RecorderError.encoderRejected("M4A writer failed")
         }
+        let sampleBuffer = try makeSampleBuffer(from: buffer)
         // Wait briefly if a fragment flush momentarily back-pressures the input.
+        var appended = try receiver.appendImmediately(sampleBuffer)
         var waited = 0
-        while !input.isReadyForMoreMediaData && writer.status == .writing && waited < 25 {
+        while !appended && writer.status == .writing && waited < 25 {
             Thread.sleep(forTimeInterval: 0.002)
             waited += 1
+            appended = try receiver.appendImmediately(sampleBuffer)
         }
-        guard input.isReadyForMoreMediaData else {
+        guard appended else {
             if let error = writer.error { throw error }
             return
-        }
-        let sampleBuffer = try makeSampleBuffer(from: buffer)
-        guard input.append(sampleBuffer) else {
-            throw writer.error ?? RecorderError.encoderRejected("couldn't append audio samples")
         }
         framesWritten += Int64(buffer.frameLength)
     }
@@ -557,7 +553,7 @@ private final class FragmentedM4AWriter {
             }
             return
         }
-        input.markAsFinished()
+        receiver.finish()
         let semaphore = DispatchSemaphore(value: 0)
         writer.finishWriting {
             semaphore.signal()
@@ -572,41 +568,22 @@ private final class FragmentedM4AWriter {
         writer.cancelWriting()
     }
 
-    private func makeSampleBuffer(from buffer: AVAudioPCMBuffer) throws -> CMSampleBuffer {
-        var timing = CMSampleTimingInfo(
-            duration: CMTime(value: 1, timescale: timescale),
-            presentationTimeStamp: CMTime(value: framesWritten, timescale: timescale),
-            decodeTimeStamp: .invalid
-        )
-        var sampleBuffer: CMSampleBuffer?
-        let createStatus = CMSampleBufferCreate(
-            allocator: kCFAllocatorDefault,
-            dataBuffer: nil,
-            dataReady: false,
-            makeDataReadyCallback: nil,
-            refcon: nil,
+    private func makeSampleBuffer(
+        from buffer: AVAudioPCMBuffer
+    ) throws -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent> {
+        let count = Int(buffer.frameLength)
+        guard let channel = buffer.floatChannelData?[0] else {
+            throw RecorderError.unsupportedFormat
+        }
+        let data = Data(bytes: channel, count: count * MemoryLayout<Float>.size)
+        let blockBuffer = CMReadOnlyDataBlockBuffer(data)
+        let ready = CMReadySampleBuffer(
+            audioDataBuffer: blockBuffer,
             formatDescription: buffer.format.formatDescription,
-            sampleCount: CMItemCount(buffer.frameLength),
-            sampleTimingEntryCount: 1,
-            sampleTimingArray: &timing,
-            sampleSizeEntryCount: 0,
-            sampleSizeArray: nil,
-            sampleBufferOut: &sampleBuffer
+            sampleCount: count,
+            presentationTimeStamp: CMTime(value: framesWritten, timescale: timescale)
         )
-        guard createStatus == noErr, let sampleBuffer else {
-            throw RecorderError.conversionFailed("CMSampleBufferCreate status \(createStatus)")
-        }
-        let dataStatus = CMSampleBufferSetDataBufferFromAudioBufferList(
-            sampleBuffer,
-            blockBufferAllocator: kCFAllocatorDefault,
-            blockBufferMemoryAllocator: kCFAllocatorDefault,
-            flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
-            bufferList: buffer.audioBufferList
-        )
-        guard dataStatus == noErr else {
-            throw RecorderError.conversionFailed("CMSampleBufferSetDataBufferFromAudioBufferList status \(dataStatus)")
-        }
-        return sampleBuffer
+        return CMReadySampleBuffer(ready)
     }
 
     /// Valid AAC-LC mono bit rate for Apple's encoder at `rate`.
